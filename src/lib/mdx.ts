@@ -1,6 +1,10 @@
 import fs from 'fs';
+import { cache } from 'react';
+import type { ReactElement } from 'react';
 import path from 'path';
 import { compileMDX } from 'next-mdx-remote/rsc';
+import rehypePrism from 'rehype-prism-plus';
+import remarkGfm from 'remark-gfm';
 
 const rootDir = process.cwd();
 
@@ -11,9 +15,15 @@ export interface PostMeta {
   authors?: string[];
   tags?: string[];
   slug: string;
+  draft?: boolean;
 }
 
-export async function getPostBySlug(slug: string, type: 'blog' | 'internal' = 'blog'): Promise<{ meta: PostMeta; content: any } | null> {
+export type Frontmatter = Omit<PostMeta, 'slug'> & {
+  summary?: string;
+  source?: string;
+};
+
+export const getPostBySlug = cache(async function getPostBySlug(slug: string, type: 'blog' | 'internal' = 'blog'): Promise<{ meta: PostMeta; content: ReactElement } | null> {
   if (!slug) {
     console.error("getPostBySlug called with undefined slug!");
     return null;
@@ -23,10 +33,7 @@ export async function getPostBySlug(slug: string, type: 'blog' | 'internal' = 'b
   const dir = type === 'blog' ? 'data/blog' : 'content/private/docs';
   const filePath = path.join(rootDir, dir, `${realSlug}.mdx`);
   
-  console.log(`[MDX] Processing: ${realSlug} (${filePath})`);
-
   if (!fs.existsSync(filePath)) {
-    console.warn(`[MDX] File not found: ${filePath}`);
     return null;
   }
 
@@ -38,19 +45,26 @@ export async function getPostBySlug(slug: string, type: 'blog' | 'internal' = 'b
   }
 
   try {
-    const { frontmatter, content } = await compileMDX<Omit<PostMeta, 'slug'>>({
+    const { frontmatter, content } = await compileMDX<Frontmatter>({
       source: fileContent,
-      options: { parseFrontmatter: true },
+      options: {
+        parseFrontmatter: true,
+        mdxOptions: {
+          remarkPlugins: [remarkGfm],
+          rehypePlugins: [[rehypePrism, { showLineNumbers: false }]],
+        },
+      },
     });
     
     // Provide defaults for missing fields to prevent crashes
     const safeMeta: PostMeta = {
       title: frontmatter.title || realSlug,
-      date: frontmatter.date || new Date().toISOString(), 
-      description: frontmatter.description || '',
+      date: frontmatter.date || '',
+      description: frontmatter.description || frontmatter.summary || '',
       authors: frontmatter.authors || [],
       tags: frontmatter.tags || [],
       slug: realSlug,
+      draft: frontmatter.draft ?? false,
     };
 
     return { meta: safeMeta, content };
@@ -58,9 +72,9 @@ export async function getPostBySlug(slug: string, type: 'blog' | 'internal' = 'b
     console.error(`Error compiling MDX for ${realSlug}:`, err);
     return null;
   }
-}
+});
 
-export async function getAllPosts(type: 'blog' | 'internal' = 'blog') {
+export const getAllPosts = cache(async function getAllPosts(type: 'blog' | 'internal' = 'blog') {
   const dir = type === 'blog' ? 'data/blog' : 'content/private/docs';
   const postsDir = path.join(rootDir, dir);
   
@@ -78,10 +92,10 @@ export async function getAllPosts(type: 'blog' | 'internal' = 'blog') {
   );
 
   // Filter out undefined/null posts
-  const validPosts = posts.filter((post): post is PostMeta => post !== undefined && post !== null);
-
-  // Sort by date descending
-  return validPosts.sort((a, b) => 
-    new Date(b.date || 0).getTime() - new Date(a.date || 0).getTime()
+  const validPosts = posts.filter(
+    (post): post is PostMeta => post !== undefined && post !== null && !post.draft
   );
-}
+
+  // ISO dates sort lexicographically; empty dates fall to the end.
+  return validPosts.sort((a, b) => (b.date || "").localeCompare(a.date || ""));
+});

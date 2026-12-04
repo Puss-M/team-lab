@@ -4,11 +4,11 @@ date: "2024-12-10"
 description: "Swift Coding Club 项目开发的规范和最佳实践，包括 Git 工作流、代码规范和文档要求。"
 ---
 
-# 项目开发规范 📐
+# 项目开发规范
 
 本文档定义了 Swift Coding Club 所有项目的开发规范，确保代码质量和团队协作效率。
 
-## 🌿 Git 工作流
+## Git 工作流
 
 ### 分支策略
 
@@ -26,13 +26,13 @@ release/* (发布分支)
 
 **分支说明**：
 
-| 分支类型    | 命名规范           | 生命周期 | 用途          |
+| 分支类型 | 命名规范 | 生命周期 | 用途 |
 | ----------- | ------------------ | -------- | ------------- |
-| `main`      | 固定               | 永久     | 生产环境代码  |
-| `develop`   | 固定               | 永久     | 开发主分支    |
-| `feature/*` | feature/描述性名称 | 临时     | 新功能开发    |
-| `hotfix/*`  | hotfix/问题描述    | 临时     | 紧急 bug 修复 |
-| `release/*` | release/版本号     | 临时     | 发布准备      |
+| `main` | 固定 | 永久 | 生产环境代码 |
+| `develop` | 固定 | 永久 | 开发主分支 |
+| `feature/*` | feature/描述性名称 | 临时 | 新功能开发 |
+| `hotfix/*` | hotfix/问题描述 | 临时 | 紧急 bug 修复 |
+| `release/*` | release/版本号 | 临时 | 发布准备 |
 
 ### 分支命名示例
 
@@ -79,7 +79,7 @@ git branch -d feature/my-new-feature
 git push origin --delete feature/my-new-feature
 ```
 
-## 📝 Commit 规范
+## Commit 规范
 
 ### Commit Message 格式
 
@@ -107,20 +107,20 @@ Closes #123
 
 ### Type 类型
 
-| Type       | 说明                   | 示例                                     |
+| Type | 说明 | 示例 |
 | ---------- | ---------------------- | ---------------------------------------- |
-| `feat`     | 新功能                 | feat: add user profile page              |
-| `fix`      | Bug 修复               | fix: resolve login timeout issue         |
-| `docs`     | 文档更新               | docs: update API documentation           |
-| `style`    | 代码格式（不影响功能） | style: format code with prettier         |
-| `refactor` | 代码重构               | refactor: simplify data processing logic |
-| `perf`     | 性能优化               | perf: optimize database queries          |
-| `test`     | 测试相关               | test: add unit tests for auth module     |
-| `chore`    | 构建/工具变动          | chore: update dependencies               |
+| `feat` | 新功能 | feat: add user profile page |
+| `fix` | Bug 修复 | fix: resolve login timeout issue |
+| `docs` | 文档更新 | docs: update API documentation |
+| `style` | 代码格式（不影响功能） | style: format code with prettier |
+| `refactor` | 代码重构 | refactor: simplify data processing logic |
+| `perf` | 性能优化 | perf: optimize database queries |
+| `test` | 测试相关 | test: add unit tests for auth module |
+| `chore` | 构建/工具变动 | chore: update dependencies |
 
 ### Commit 最佳实践
 
-✅ **应该做**：
+ **应该做**：
 
 ```bash
 # 清晰描述变更内容
@@ -137,7 +137,7 @@ git commit -m "refactor(backtest): improve performance
 - Add progress indicator"
 ```
 
-❌ **不应该做**：
+ **不应该做**：
 
 ```bash
 # 模糊描述
@@ -149,7 +149,7 @@ git commit -m "改了点东西"
 git commit -m "fix login, add dashboard, update README"
 ```
 
-## 📋 Pull Request 规范
+## Pull Request 规范
 
 ### PR 标题
 
@@ -200,26 +200,26 @@ Related to #456
 
 1. **自查清单**（提交前）
 
-   - 代码是否符合规范
-   - 是否有充分的注释
-   - 是否有测试覆盖
-   - 是否有冲突需要解决
+ - 代码是否符合规范
+ - 是否有充分的注释
+ - 是否有测试覆盖
+ - 是否有冲突需要解决
 
 2. **至少一位 Reviewer**
 
-   - Core Member 必须参与 Review
-   - 非紧急 PR 至少等待 24 小时
+ - Core Member 必须参与 Review
+ - 非紧急 PR 至少等待 24 小时
 
 3. **反馈处理**
 
-   - 及时响应 Reviewer 评论
-   - 修改后重新请求 Review
+ - 及时响应 Reviewer 评论
+ - 修改后重新请求 Review
 
 4. **合并方式**
-   - 使用 **Squash and Merge**（小型 PR）
-   - 使用 **Merge Commit**（大型 feature）
+ - 使用 **Squash and Merge**（小型 PR）
+ - 使用 **Merge Commit**（大型 feature）
 
-## 💻 代码规范
+## 代码规范
 
 ### Python (PEP 8)
 
@@ -336,7 +336,7 @@ export class UserService {
 }
 ```
 
-## 📚 文档规范
+## 文档规范
 
 ### 代码文档
 
@@ -450,7 +450,7 @@ python main.py
 MIT License
 ````
 
-## 🧪 测试规范
+## 测试规范
 
 ### 测试覆盖率目标
 
@@ -526,7 +526,7 @@ pytest --cov=src --cov-report=html
 pytest -m "not slow"
 ```
 
-## 🔍 Code Review 清单
+## Code Review 清单
 
 Reviewer 应检查：
 
@@ -560,7 +560,7 @@ Reviewer 应检查：
 - [ ] 测试是否覆盖主要场景
 - [ ] 测试是否全部通过
 
-## 📦 依赖管理
+## 依赖管理
 
 ### Python (requirements.txt)
 
@@ -597,6 +597,6 @@ npm update
 
 ---
 
-**遵守规范，让协作更高效！** ✨
+**遵守规范，让协作更高效！**
 
 _最后更新：2024-12-10_

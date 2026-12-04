@@ -1,24 +1,46 @@
 import type { Metadata } from "next";
-import { Inter, JetBrains_Mono } from "next/font/google";
+import { Archivo, IBM_Plex_Mono, Newsreader } from "next/font/google";
 import Navbar from "@/components/layout/Navbar";
+import Footer from "@/components/layout/Footer";
 import "./globals.css";
 
-const inter = Inter({
-  variable: "--font-inter",
+const newsreader = Newsreader({
   subsets: ["latin"],
+  style: ["normal", "italic"],
+  variable: "--font-newsreader",
+  display: "swap",
 });
 
-const jetbrainsMono = JetBrains_Mono({
-  variable: "--font-jetbrains-mono",
+const archivo = Archivo({
   subsets: ["latin"],
+  variable: "--font-archivo",
+  display: "swap",
+});
+
+const plexMono = IBM_Plex_Mono({
+  subsets: ["latin"],
+  weight: ["400", "500"],
+  variable: "--font-plex-mono",
+  display: "swap",
 });
 
 export const metadata: Metadata = {
-  title: "Swift Coding Club",
-  description: "Igniting Ideas, Fostering Collaboration. 用 AI 重塑金融。",
+  metadataBase: new URL("https://team.gofintech.cn"),
+  title: {
+    default: "Swift Coding Club · 研究通讯",
+    template: "%s — Swift Coding Club",
+  },
+  description:
+    "西南财经大学 AI 与量化交易社区。我们写代码，也写研究：因子挖掘、回测系统、LLM 工作流，以及把过程写下来的日志。",
+  openGraph: {
+    title: "Swift Coding Club · 研究通讯",
+    description:
+      "西南财经大学 AI 与量化交易社区。写代码，也写研究。",
+    type: "website",
+    locale: "zh_CN",
+    siteName: "Swift Coding Club",
+  },
 };
-
-import AuthProvider from "@/components/providers/AuthProvider";
 
 export default function RootLayout({
   children,
@@ -26,14 +48,20 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en">
-      <body
-        className={`${inter.variable} ${jetbrainsMono.variable} antialiased`}
-      >
-        <AuthProvider>
-          <Navbar />
-          {children}
-        </AuthProvider>
+    <html
+      lang="zh-CN"
+      className={`${newsreader.variable} ${archivo.variable} ${plexMono.variable}`}
+    >
+      <body className="antialiased">
+        <a
+          href="#main"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-[100] focus:bg-ink focus:px-4 focus:py-3 focus:text-sm focus:text-paper"
+        >
+          跳到正文
+        </a>
+        <Navbar />
+        <main id="main">{children}</main>
+        <Footer />
       </body>
     </html>
   );

@@ -46,3 +46,6 @@ next-env.d.ts
 
 # Contentlayer
 .contentlayer
+
+# local member database (invite-only accounts)
+/var
