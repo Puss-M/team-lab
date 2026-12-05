@@ -10,6 +10,8 @@ import {
   createExperience,
   createInvite,
   createMember,
+  createApplication,
+  dismissApplication,
   findInvite,
   findMemberByEmail,
   inviteStatus,
@@ -38,6 +40,7 @@ import {
   saveAvatar,
   setAskStatus,
   replyAsk,
+  askToExperienceDraft,
   updateExperience,
   verifyExperience,
   archiveExperience,
@@ -51,7 +54,7 @@ import {
   type Ask,
   deletePost as removePost,
 } from "./store";
-import { listSnapshots, makeSnapshotNow } from "./db";
+import { readSnapshot, makeSnapshotNow } from "./db";
 import {
   clearSessionCookie,
   currentMember,
@@ -59,11 +62,27 @@ import {
   setSessionCookie,
 } from "./session";
 import { hit, reset as resetAttempts, humanRetry } from "./rate";
-import { parseTags } from "./pure";
+import { parseTags, isWhereabouts } from "./pure";
+import { safeProfileLink } from "./urls";
 
 export type FormState = { error?: string; ok?: boolean; message?: string };
 
 const fail = (error: string): FormState => ({ error });
+
+/**
+ * Best-effort client IP for rate limiting.
+ *
+ * Behind Caddy we get X-Forwarded-For; the left-most entry is the original
+ * client. Nothing security-critical depends on this being unforgeable — it is
+ * one of two buckets, and the per-email bucket cannot be spoofed.
+ */
+async function clientIp(): Promise<string> {
+  const { headers } = await import("next/headers");
+  const store = await headers();
+  const forwarded = store.get("x-forwarded-for") ?? "";
+  const first = forwarded.split(",")[0]?.trim();
+  return first || store.get("x-real-ip") || "local";
+}
 
 /* ------------------------------------------------------------------ */
 /* Sign in / sign up / sign out                                        */
@@ -76,15 +95,25 @@ export async function signInAction(
   const email = String(formData.get("email") ?? "").trim().toLowerCase();
   const password = String(formData.get("password") ?? "");
 
-  // Five tries per ten minutes per email. Blocks online password guessing
-  // without locking a fat-fingered member out for long.
-  const limit = hit(`signin:${email}`, {
+  // Two buckets: per email stops guessing a known account, per IP stops one
+  // machine walking a list of emails. Email-only let an attacker try a random
+  // address against every account; IP-only let a botnet spread the guesses.
+  const byEmail = hit(`signin:${email}`, {
     limit: 5,
     windowMs: 10 * 60_000,
     blockMs: 15 * 60_000,
   });
-  if (!limit.ok) {
-    return fail(`尝试次数过多，请 ${humanRetry(limit.retryAfterMs)}后再试`);
+  const byIp = hit(`signin-ip:${await clientIp()}`, {
+    limit: 25,
+    windowMs: 10 * 60_000,
+    blockMs: 15 * 60_000,
+  });
+  if (!byEmail.ok || !byIp.ok) {
+    const wait = Math.max(
+      byEmail.ok ? 0 : byEmail.retryAfterMs,
+      byIp.ok ? 0 : byIp.retryAfterMs
+    );
+    return fail(`尝试次数过多，请 ${humanRetry(wait)}后再试`);
   }
 
   const member = await findMemberByEmail(email);
@@ -93,7 +122,7 @@ export async function signInAction(
   }
 
   resetAttempts(`signin:${email}`);
-  await setSessionCookie(member.id);
+  await setSessionCookie(member);
   redirect("/internal");
 }
 
@@ -107,14 +136,25 @@ export async function signUpAction(
   const inviteCode = String(formData.get("code") ?? "").trim().toUpperCase();
   const allowBootstrap = (await countMembers()) === 0;
 
-  // Invite codes are the only gate, so throttle redemption attempts too.
-  const limit = hit(`signup:${email || "anon"}`, {
+  // Invite codes are the only gate, so throttle redemption attempts per address
+  // AND per client: an attacker cycling random emails could otherwise brute
+  // force invite codes indefinitely without ever hitting an email bucket.
+  const byEmail = hit(`signup:${email || "anon"}`, {
     limit: 6,
     windowMs: 60 * 60_000,
     blockMs: 60 * 60_000,
   });
-  if (!limit.ok) {
-    return fail(`尝试次数过多，请 ${humanRetry(limit.retryAfterMs)}后再试`);
+  const byIp = hit(`signup-ip:${await clientIp()}`, {
+    limit: 12,
+    windowMs: 60 * 60_000,
+    blockMs: 60 * 60_000,
+  });
+  if (!byEmail.ok || !byIp.ok) {
+    const wait = Math.max(
+      byEmail.ok ? 0 : byEmail.retryAfterMs,
+      byIp.ok ? 0 : byIp.retryAfterMs
+    );
+    return fail(`尝试次数过多，请 ${humanRetry(wait)}后再试`);
   }
 
   if (!allowBootstrap) {
@@ -135,7 +175,7 @@ export async function signUpAction(
       inviteCode: allowBootstrap ? undefined : inviteCode,
       allowBootstrap,
     });
-    await setSessionCookie(member.id);
+    await setSessionCookie(member);
   } catch (error) {
     return fail(error instanceof Error ? error.message : "注册失败");
   }
@@ -153,40 +193,22 @@ export async function signOutAction() {
 /* Profile                                                             */
 /* ------------------------------------------------------------------ */
 
-const ALLOWED_HOSTS = new Set([
-  "github.com",
-  "www.github.com",
-  "gist.github.com",
-  "linkedin.com",
-  "www.linkedin.com",
-  "x.com",
-  "twitter.com",
-  "scholar.google.com",
-  "google.com",
-  "zhihu.com",
-  "www.zhihu.com",
-  "orcid.org",
-  "medium.com",
-  "substack.com",
-  "arxiv.org",
-]);
-
+/** Profile links: scheme-checked, no IP/localhost hosts, no shorteners. */
 function safeLinks(raw: FormDataEntryValue[]): Profile["links"] {
   return raw
     .map((value) => String(value).trim())
     .filter(Boolean)
     .slice(0, 4)
     .flatMap((value) => {
-      const withScheme = /^https?:\/\//i.test(value) ? value : `https://${value}`;
-      try {
-        const url = new URL(withScheme);
-        if (url.protocol !== "https:" && url.protocol !== "http:") return [];
-        if (!ALLOWED_HOSTS.has(url.hostname)) return [];
-        return [{ label: url.hostname.replace(/^www\./, ""), href: url.href }];
-      } catch {
-        return [];
-      }
+      const link = safeProfileLink(value);
+      return link ? [link] : [];
     });
+}
+
+/** Validates the fixed whereabouts bucket, ignoring anything else. */
+function parseWhereabouts(raw: FormDataEntryValue | null): Profile["whereabouts"] {
+  const value = String(raw ?? "").trim();
+  return isWhereabouts(value) ? value : undefined;
 }
 
 /** Education rows arrive as parallel arrays: edu_school[], edu_degree[], … */
@@ -249,8 +271,12 @@ export async function updateProfileAction(
   // Known cities carry their country and coordinates so the directory can
   // group by place and the globe can plot them without a manual lookup.
   const resolved = resolveCity(cityInput, countryInput);
-  const finalLat = lat !== undefined ? lat : resolved.lat;
-  const finalLng = lng !== undefined ? lng : resolved.lng;
+  // No city at all means "off the map": pass null so the store clears any
+  // coordinates that were set earlier. `undefined` would leave them behind and
+  // the member could never opt out of the globe.
+  const wantsMap = Boolean(resolved.city);
+  const finalLat = lat !== undefined ? lat : wantsMap ? resolved.lat : null;
+  const finalLng = lng !== undefined ? lng : wantsMap ? resolved.lng : null;
 
   try {
     await updateProfile(member.id, {
@@ -264,6 +290,7 @@ export async function updateProfileAction(
       visible: formData.get("visible") === "on",
       contact:
         (formData.get("contact") as Profile["contact"] | null) ?? undefined,
+      whereabouts: parseWhereabouts(formData.get("whereabouts")),
       lat: finalLat,
       lng: finalLng,
       headline: String(formData.get("headline") ?? ""),
@@ -410,6 +437,66 @@ export async function deletePostAction(formData: FormData) {
 }
 
 /* ------------------------------------------------------------------ */
+/* Public join form                                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Saves an inbound application.
+ *
+ * Rate-limited per IP and gated by a honeypot field, because this is the one
+ * server action reachable without an account.
+ */
+export async function joinAction(
+  _prev: FormState,
+  formData: FormData
+): Promise<FormState> {
+  // Bots fill hidden fields; humans never see them.
+  if (String(formData.get("website") ?? "").trim()) {
+    return { ok: true, message: "已收到" };
+  }
+  if (formData.get("agree") !== "1") {
+    return fail("请确认上面的说明");
+  }
+
+  const limit = hit(`join-ip:${await clientIp()}`, {
+    limit: 3,
+    windowMs: 6 * 60 * 60_000,
+    blockMs: 6 * 60 * 60_000,
+  });
+  if (!limit.ok) {
+    return fail(`提交次数过多，请 ${humanRetry(limit.retryAfterMs)}后再试`);
+  }
+
+  try {
+    await createApplication({
+      name: String(formData.get("name") ?? ""),
+      contact: String(formData.get("contact") ?? ""),
+      github: String(formData.get("github") ?? ""),
+      direction: String(formData.get("direction") ?? ""),
+      message: String(formData.get("message") ?? ""),
+    });
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : "提交失败");
+  }
+
+  revalidatePath("/internal/applications");
+  return { ok: true, message: "收到了。管理员会在这几天联系你。" };
+}
+
+export async function dismissApplicationAction(formData: FormData) {
+  const admin = await currentMember();
+  if (!admin || admin.role !== "admin") return;
+  const id = String(formData.get("id") ?? "");
+  if (!id) return;
+  try {
+    await dismissApplication(id, admin.id);
+  } catch {
+    // The re-render shows the truth.
+  }
+  revalidatePath("/internal/applications");
+}
+
+/* ------------------------------------------------------------------ */
 /* Asks                                                                */
 /* ------------------------------------------------------------------ */
 
@@ -450,6 +537,30 @@ export async function askStatusAction(formData: FormData) {
   }
   revalidatePath("/internal/asks");
   revalidatePath("/internal");
+}
+
+/**
+ * Seeds the experience composer from an answered ask.
+ *
+ * Redirects to the experience list with the draft in the URL, so the author can
+ * edit it before anything is published. One-to-one answers that only ever reach
+ * one junior are the main leak in a knowledge base.
+ */
+export async function askToExperienceAction(formData: FormData) {
+  const member = await currentMember();
+  if (!member) return;
+  const id = String(formData.get("id") ?? "");
+  if (!id) return;
+  try {
+    const draft = await askToExperienceDraft(id, member.id);
+    const params = new URLSearchParams({
+      draftTitle: draft.title.slice(0, 120),
+      draftBody: draft.body.slice(0, 4000),
+    });
+    redirect(`/internal/experiences?${params.toString()}`);
+  } catch {
+    revalidatePath("/internal/asks");
+  }
 }
 
 export async function askReplyAction(
@@ -572,15 +683,42 @@ export async function createInviteAction(
   const note = String(formData.get("note") ?? "");
   const seats = Number(formData.get("seats") ?? 1);
   const days = Number(formData.get("days") ?? 7) || undefined;
+  const applicationId = String(formData.get("applicationId") ?? "") || undefined;
 
   try {
-    await createInvite({ note, seats, days, actorId: admin.id });
+    await createInvite({ note, seats, days, actorId: admin.id, applicationId });
   } catch (error) {
     return fail(error instanceof Error ? error.message : "生成失败");
   }
 
   revalidatePath("/internal/invites");
   return { ok: true, message: "邀请已生成" };
+}
+
+/**
+ * Plain form-action variant of createInviteAction.
+ *
+ * The applications page issues an invite from a row and only needs the side
+ * effect, not an error message back in state, so it uses this instead of
+ * wiring `useActionState` into every row.
+ */
+export async function createInviteForApplicationAction(formData: FormData) {
+  const admin = await currentMember();
+  if (!admin || admin.role !== "admin") return;
+  const applicationId = String(formData.get("applicationId") ?? "") || undefined;
+  try {
+    await createInvite({
+      note: String(formData.get("note") ?? ""),
+      seats: Number(formData.get("seats") ?? 1),
+      days: Number(formData.get("days") ?? 14),
+      actorId: admin.id,
+      applicationId,
+    });
+  } catch {
+    // The re-render shows the current list either way.
+  }
+  revalidatePath("/internal/applications");
+  revalidatePath("/internal/invites");
 }
 
 export async function revokeInviteAction(formData: FormData) {
@@ -607,15 +745,38 @@ export async function promoteAction(formData: FormData) {
   revalidatePath("/internal/people");
 }
 
-export async function resetPasswordAction(formData: FormData) {
+/**
+ * Admin password reset.
+ *
+ * Returns the temporary password to the caller so /internal/people can show it
+ * once. It deliberately does NOT go into a redirect URL: query strings land in
+ * the reverse proxy's access log, browser history, and shared screenshots.
+ */
+export async function resetPasswordAction(
+  _prev: ResetState,
+  formData: FormData
+): Promise<ResetState> {
   const admin = await currentMember();
-  if (!admin || admin.role !== "admin") return;
+  if (!admin || admin.role !== "admin") return { error: "只有管理员可以重置密码" };
   const id = String(formData.get("id") ?? "");
-  if (!id) return;
-  const temporary = await adminResetPassword(id, admin.id);
-  // No email service: the admin reads it off the redirect and hands it over.
-  redirect(`/internal/people?temp=${encodeURIComponent(temporary)}&for=${id}`);
+  if (!id) return { error: "缺少成员" };
+  if (id === admin.id) return { error: "请用「账号安全」改自己的密码" };
+
+  try {
+    const temporary = await adminResetPassword(id, admin.id);
+    revalidatePath("/internal/people");
+    return { ok: true, temporary, forId: id };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "重置失败" };
+  }
 }
+
+export type ResetState = {
+  ok?: boolean;
+  error?: string;
+  temporary?: string;
+  forId?: string;
+};
 
 export async function removeMemberAction(formData: FormData) {
   const admin = await currentMember();
@@ -897,28 +1058,34 @@ export async function importAction(
   return { ok: true, message: "导入完成，请刷新页面确认" };
 }
 
-export async function restoreSnapshotAction(formData: FormData) {
-  const member = await currentMember();
-  if (!member || member.role !== "admin") return;
+/**
+ * Restores one of the automatic snapshots.
+ *
+ * v0 exported this with no auth check and nothing calling it — an
+ * unauthenticated request could enumerate backups and overwrite live data.
+ */
+export async function restoreSnapshotAction(
+  _prev: FormState,
+  formData: FormData
+): Promise<FormState> {
+  const admin = await currentMember();
+  if (!admin || admin.role !== "admin") return fail("只有管理员可以恢复备份");
   const entry = String(formData.get("entry") ?? "");
-  if (!entry) return;
-  try {
-    const { readSnapshot } = await import("./db");
-    const raw = await readSnapshot(entry);
-    await importDatabase(raw);
-    await recordAudit({
-      actorId: member.id,
-      action: "data.restore",
-      detail: entry,
-    });
-  } catch {
-    // The page re-render will show the unchanged state.
-  }
-  revalidatePath("/internal", "layout");
-}
+  if (!entry) return fail("请选择一个备份");
 
-export async function refreshSnapshots(): Promise<
-  { file: string; size: number; at: string }[]
-> {
-  return listSnapshots("members.json");
+  try {
+    const raw = await readSnapshot(entry);
+    const result = await importDatabase(raw);
+    await recordAudit({
+      actorId: admin.id,
+      action: "data.restore",
+      target: entry,
+      detail: JSON.stringify(result.counts),
+    });
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : "恢复失败");
+  }
+
+  revalidatePath("/internal", "layout");
+  return { ok: true, message: `已从 ${entry} 恢复` };
 }

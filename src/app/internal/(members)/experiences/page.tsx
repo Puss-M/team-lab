@@ -10,7 +10,13 @@ import { ageInDays } from "@/lib/members/clock";
 export const metadata: Metadata = { title: "经验" };
 
 type Props = {
-  searchParams: Promise<{ kind?: string; q?: string }>;
+  searchParams: Promise<{
+    kind?: string;
+    q?: string;
+    /** Pre-seeded from an answered ask, so a good answer is not wasted. */
+    draftTitle?: string;
+    draftBody?: string;
+  }>;
 };
 
 /** 18 months: beyond this, application advice is usually out of date. */
@@ -20,7 +26,7 @@ export default async function ExperiencesPage({ searchParams }: Props) {
   const member = await currentMember();
   if (!member) return null;
 
-  const { kind, q } = await searchParams;
+  const { kind, q, draftTitle, draftBody } = await searchParams;
   const rows = await listExperiences({ kind, query: q });
   const all = await listExperiences();
   const schools = [
@@ -38,10 +44,13 @@ export default async function ExperiencesPage({ searchParams }: Props) {
         <p className="wb-quiet mt-2">{all.length} 篇</p>
       </header>
 
-      <details className="wb-disclosure mt-4">
-        <summary>写一篇</summary>
+      <details className="wb-disclosure mt-4" open={Boolean(draftTitle || draftBody)}>
+        <summary>{draftTitle ? "从这次问答起草" : "写一篇"}</summary>
         <div className="wb-disclosure-body">
-          <ExperienceForm />
+          <ExperienceForm
+            draftTitle={draftTitle}
+            draftBody={draftBody}
+          />
         </div>
       </details>
 

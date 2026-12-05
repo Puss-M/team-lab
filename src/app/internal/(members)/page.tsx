@@ -33,7 +33,7 @@ export default async function WorkbenchPage() {
       getFeed(member.id, 4),
       listAnnouncements(),
       listEvents(member.id),
-      nextEvent(),
+      nextEvent(member.id),
       activityByMonth(6),
     ]);
 

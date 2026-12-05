@@ -23,7 +23,8 @@ export async function GET(
   return new NextResponse(new Uint8Array(avatar.bytes), {
     headers: {
       "Content-Type": avatar.type,
-      "Cache-Control": "private, max-age=300",
+      // Safe to cache long: the URL carries ?v=<filename>, which changes per upload.
+      "Cache-Control": "private, max-age=31536000, immutable",
       "X-Content-Type-Options": "nosniff",
     },
   });

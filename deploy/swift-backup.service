@@ -1,0 +1,12 @@
+[Unit]
+Description=Swift lab off-site backup
+Documentation=file:/srv/swift/current/docs/HANDOVER.md
+
+[Service]
+Type=oneshot
+User=swift
+Group=swift
+# No-op unless BACKUP_TARGET is set in /srv/swift/.env.
+ExecStart=/usr/bin/env bash /srv/swift/current/scripts/offsite-backup.sh
+Nice=10
+IOSchedulingClass=idle

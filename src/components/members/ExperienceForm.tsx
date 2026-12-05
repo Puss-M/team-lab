@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { useActionState, useState } from "react";
 import { experienceAction, type FormState } from "@/lib/members/actions";
 
 const initial: FormState = {};
@@ -85,15 +85,31 @@ const templates: Record<string, string> = {
  * nobody writes: "写点东西" produces nothing, a filled-in skeleton produces
  * something a junior can use.
  */
-export default function ExperienceForm() {
+export default function ExperienceForm({
+  draftTitle,
+  draftBody,
+}: {
+  draftTitle?: string;
+  draftBody?: string;
+} = {}) {
   const [state, formAction, pending] = useActionState(experienceAction, initial);
+  // The skeleton follows the chosen type, and "填入模板" seeds the editor with
+  // it. A placeholder disappears on the first keystroke, so it taught nobody
+  // anything; a real starting document is what makes writing happen.
+  const [kind, setKind] = useState<string>("申请");
+  const [body, setBody] = useState(draftBody ?? "");
 
   return (
     <form action={formAction} className="mt-3">
       <div className="grid gap-3 sm:grid-cols-2">
         <label className="wb-field">
           <span>类型</span>
-          <select name="kind" defaultValue="申请" className="wb-select">
+          <select
+            name="kind"
+            value={kind}
+            onChange={(event) => setKind(event.target.value)}
+            className="wb-select"
+          >
             {kinds.map((kind) => (
               <option key={kind} value={kind}>
                 {kind}
@@ -147,20 +163,31 @@ export default function ExperienceForm() {
         />
       </label>
 
-      <label className="wb-field">
-        <span>正文</span>
+      <div className="wb-field">
+        <div className="mb-1 flex flex-wrap items-baseline justify-between gap-2">
+          <span>正文</span>
+          <button
+            type="button"
+            onClick={() => setBody(templates[kind] ?? "")}
+            className="wb-quiet hover:text-red"
+          >
+            用「{kind}」模板填一下
+          </button>
+        </div>
         <textarea
           name="body"
           required
           minLength={40}
           rows={14}
+          value={body}
+          onChange={(event) => setBody(event.target.value)}
           className="wb-textarea font-sans"
-          placeholder={templates["申请"]}
+          placeholder="点右上角插入模板，或者直接写。"
         />
         <p className="wb-hint">
           用 Markdown：`##` 是段落标题，`-` 是列表。至少写 40 字，越具体越有用。
         </p>
-      </label>
+      </div>
 
       <label className="wb-field">
         <span>标签（逗号分隔）</span>

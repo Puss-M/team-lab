@@ -30,7 +30,7 @@ export default async function MyProfilePage({ searchParams }: Props) {
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
           <Avatar
             name={name}
-            src={member.profile.avatar ? `/internal/avatars/${member.id}` : undefined}
+            src={member.profile.avatar ? `/internal/avatars/${member.id}?v=${encodeURIComponent(member.profile.avatar)}` : undefined}
             size={40}
           />
           <Link href={`/internal/members/${member.id}`} className="link-red text-[12.5px]">

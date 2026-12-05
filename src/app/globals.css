@@ -940,6 +940,132 @@ body {
     }
   }
 
+  /* Desktop primary nav --------------------------------------------- */
+
+  .wb-primary {
+    display: none;
+    align-items: center;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+    margin-left: 14px;
+  }
+
+  .wb-primary-link {
+    padding: 5px 9px;
+    font-size: 13px;
+    color: var(--ink-2);
+    white-space: nowrap;
+    transition: color 0.15s ease;
+  }
+
+  .wb-primary-link:hover {
+    color: var(--red);
+  }
+
+  .wb-primary-link.is-active {
+    color: var(--ink);
+    box-shadow: inset 0 -2px 0 var(--red);
+  }
+
+  .wb-more {
+    position: relative;
+  }
+
+  .wb-more > summary {
+    list-style: none;
+    cursor: pointer;
+    padding: 5px 9px;
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+
+  .wb-more > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .wb-more > summary:hover {
+    color: var(--red);
+  }
+
+  .wb-more-panel {
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 0;
+    z-index: 50;
+    min-width: 172px;
+    padding: 8px;
+    background: var(--paper);
+    border: 1px solid var(--rule);
+    box-shadow: 0 8px 24px rgba(19, 21, 16, 0.08);
+    display: flex;
+    flex-direction: column;
+  }
+
+  .wb-more-panel a,
+  .wb-more-panel button {
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 6px 8px;
+    font-size: 12.5px;
+    color: var(--ink-2);
+  }
+
+  .wb-more-panel a:hover,
+  .wb-more-panel button:hover {
+    background: var(--paper-2);
+    color: var(--red);
+  }
+
+  .wb-more-title {
+    margin: 6px 0 2px;
+    padding: 0 8px;
+    font-family: var(--type-mono);
+    font-size: 9px;
+    letter-spacing: 0.04em;
+    color: var(--ink-3);
+  }
+
+  /* Desktop search box --------------------------------------------- */
+
+  .wb-search {
+    display: none;
+  }
+
+  @media (min-width: 900px) {
+    .wb-search {
+      display: block;
+      width: 174px;
+      margin-right: 4px;
+    }
+
+    .wb-search input {
+      width: 100%;
+      border: 1px solid var(--rule);
+      background: transparent;
+      padding: 5px 8px;
+      font-size: 12px;
+      color: var(--ink);
+    }
+
+    .wb-search input:focus {
+      outline: none;
+      border-color: var(--ink);
+      background: #fff;
+    }
+
+    .wb-search input::placeholder {
+      color: var(--ink-3);
+    }
+  }
+
+  @media (min-width: 768px) {
+    .wb-primary {
+      display: flex;
+    }
+  }
+
   @media (max-width: 767px) {
     .wb-only-wide {
       display: none;

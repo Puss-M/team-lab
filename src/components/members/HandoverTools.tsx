@@ -5,11 +5,13 @@ import {
   backupAction,
   exportAction,
   importAction,
+  restoreSnapshotAction,
   type FormState,
 } from "@/lib/members/actions";
 
 const initial: FormState = {};
 const backupInitial: FormState = {};
+const restoreInitial: FormState = {};
 
 /**
  * Export / import / backup controls.
@@ -27,6 +29,10 @@ export default function HandoverTools({
   const [backupState, backupFormAction, backupPending] = useActionState(
     backupAction,
     backupInitial
+  );
+  const [restoreState, restoreFormAction, restorePending] = useActionState(
+    restoreSnapshotAction,
+    restoreInitial
   );
   const [busy, setBusy] = useState<"json" | "text" | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -105,24 +111,59 @@ export default function HandoverTools({
       <div className="mt-5">
         <p className="wb-eyebrow">最近的服务器快照</p>
         {snapshots.length === 0 ? (
-          <p className="wb-hint">还没有快照。每次有人改数据都会自动存一份，最多留 20 份。</p>
+          <p className="wb-hint">
+            还没有快照。改动档案、邀请、求助这类结构性数据时会自动存一份；
+            最近几次全留，更早的每天只留一份。
+          </p>
         ) : (
           <ul className="mt-1">
             {snapshots.slice(0, 8).map((snapshot) => (
               <li
                 key={snapshot.file}
-                className="flex flex-wrap items-baseline justify-between gap-x-3 border-b border-rule py-1.5"
+                className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-rule py-1.5"
               >
-                <span className="truncate font-mono text-[10.5px] text-ink-2">
+                <span className="min-w-0 flex-1 truncate font-mono text-[10.5px] text-ink-2">
                   {snapshot.file}
                 </span>
-                <span className="wb-quiet">
+                <span className="wb-quiet shrink-0">
                   {(snapshot.size / 1024).toFixed(0)} KB
                 </span>
+                <form
+                  action={restoreFormAction}
+                  className="shrink-0"
+                  onSubmit={(event) => {
+                    if (
+                      !window.confirm(
+                        `用 ${snapshot.file} 覆盖现在的全部数据？当前数据会先自动存一份快照。`
+                      )
+                    ) {
+                      event.preventDefault();
+                    }
+                  }}
+                >
+                  <input type="hidden" name="entry" value={snapshot.file} />
+                  <button
+                    type="submit"
+                    disabled={restorePending}
+                    className="wb-btn wb-btn-quiet wb-btn-sm"
+                  >
+                    恢复
+                  </button>
+                </form>
               </li>
             ))}
           </ul>
         )}
+        {restoreState.error ? (
+          <p className="wb-error" role="alert">
+            {restoreState.error}
+          </p>
+        ) : null}
+        {restoreState.ok ? (
+          <p className="wb-ok" role="status">
+            {restoreState.message}
+          </p>
+        ) : null}
       </div>
 
       <details className="wb-disclosure mt-5">

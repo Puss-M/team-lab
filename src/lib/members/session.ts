@@ -3,9 +3,11 @@ import "server-only";
 /**
  * Signed, stateless session cookies for the invite-only member area.
  *
- * Format: base64url(payload).base64url(HMAC-SHA256). The payload carries only
- * the member id and an expiry; every request re-reads the member so a deleted
- * or demoted account loses access immediately.
+ * Format: base64url(payload).base64url(HMAC-SHA256). The payload carries the
+ * member id, an expiry, and the member's session version; every request
+ * re-reads the member so a deleted or demoted account loses access immediately,
+ * and a password change (which bumps `sessionVersion`) invalidates every
+ * existing cookie instead of leaving them valid for the rest of the TTL.
  */
 
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -31,14 +33,20 @@ function sign(payload: string): string {
   return createHmac("sha256", secret()).update(payload).digest("base64url");
 }
 
-export function createSessionToken(memberId: string): string {
+export function createSessionToken(member: Member): string {
   const payload = b64url(
-    JSON.stringify({ sub: memberId, exp: Date.now() + TTL_SECONDS * 1000 })
+    JSON.stringify({
+      sub: member.id,
+      v: member.sessionVersion ?? 0,
+      exp: Date.now() + TTL_SECONDS * 1000,
+    })
   );
   return `${payload}.${sign(payload)}`;
 }
 
-export function readSessionToken(token: string): { sub: string } | null {
+export function readSessionToken(
+  token: string
+): { sub: string; v: number } | null {
   const [payload, signature] = token.split(".");
   if (!payload || !signature) return null;
 
@@ -57,7 +65,7 @@ export function readSessionToken(token: string): { sub: string } | null {
       return null;
     }
     if (parsed.exp < Date.now()) return null;
-    return { sub: parsed.sub };
+    return { sub: parsed.sub, v: typeof parsed.v === "number" ? parsed.v : 0 };
   } catch {
     return null;
   }
@@ -66,6 +74,9 @@ export function readSessionToken(token: string): { sub: string } | null {
 /**
  * Optional parent-domain cookie so sibling subdomains (talk./notes.) share the
  * login. Left unset on localhost, where a dotted domain would be rejected.
+ *
+ * The same domain must be passed when clearing, otherwise a scoped cookie
+ * cannot be removed and "sign out" silently does nothing.
  */
 function cookieDomain(): string | undefined {
   const raw = process.env.SESSION_COOKIE_DOMAIN?.trim();
@@ -73,9 +84,9 @@ function cookieDomain(): string | undefined {
   return raw.startsWith(".") ? raw : `.${raw}`;
 }
 
-export async function setSessionCookie(memberId: string) {
+export async function setSessionCookie(member: Member) {
   const store = await cookies();
-  store.set(SESSION_COOKIE, createSessionToken(memberId), {
+  store.set(SESSION_COOKIE, createSessionToken(member), {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
@@ -87,7 +98,11 @@ export async function setSessionCookie(memberId: string) {
 
 export async function clearSessionCookie() {
   const store = await cookies();
-  store.set(SESSION_COOKIE, "", { path: "/", maxAge: 0 });
+  store.set(SESSION_COOKIE, "", {
+    path: "/",
+    maxAge: 0,
+    domain: cookieDomain(),
+  });
 }
 
 /** Current member, or null. Always hits the store so role changes are live. */
@@ -100,7 +115,11 @@ export async function currentMember(): Promise<Member | null> {
   if (!session) return null;
 
   const member = await findMemberById(session.sub);
-  return member ?? null;
+  if (!member) return null;
+
+  // A password change bumps the version; older cookies stop working.
+  if ((member.sessionVersion ?? 0) !== session.v) return null;
+  return member;
 }
 
 export async function requireMember(): Promise<Member> {

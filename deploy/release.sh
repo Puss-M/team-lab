@@ -83,6 +83,18 @@ ssh -i "$KEY" "$HOST" "
     systemctl restart $SERVICE
     exit 1
   fi
+  # Keep the current release plus the five most recent: each one is a full
+  # standalone bundle, and on a small VPS an unreleased pile eventually fills
+  # the disk — at which point every data write starts failing.
+  CURRENT=\$(readlink -f $APP_DIR/current 2>/dev/null || true)
+  for old in \$(ls -1dt $APP_DIR/releases/*/ 2>/dev/null | tail -n +6); do
+    old=\$(readlink -f \"\$old\")
+    # Never remove what we are serving or the release we would roll back to.
+    [ \"\$old\" = \"\$CURRENT\" ] && continue
+    [ \"\$old\" = \"\$PREVIOUS\" ] && continue
+    rm -rf -- \"\$old\"
+  done
+  echo \"releases kept: \$(ls -1d */ 2>/dev/null | wc -l)\"
 "
 
 rm -rf .deploy

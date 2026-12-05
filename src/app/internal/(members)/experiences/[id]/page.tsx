@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import Avatar from "@/components/members/Avatar";
 import Prose from "@/components/members/Prose";
+import ExperienceEditor from "@/components/members/ExperienceEditor";
 import { currentMember } from "@/lib/members/session";
 import { findExperience, listExperiences } from "@/lib/members/store";
 import {
@@ -124,6 +125,17 @@ export default async function ExperiencePage({ params, searchParams }: Props) {
           返回经验列表
         </Link>
       </footer>
+
+      {isAuthor ? (
+        <ExperienceEditor
+          id={item.id}
+          title={item.title}
+          body={item.body}
+          result={item.result}
+          year={item.year}
+          tags={item.tags}
+        />
+      ) : null}
 
       {related.length > 0 ? (
         <section className="mt-8">

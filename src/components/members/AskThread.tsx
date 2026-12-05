@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import {
   askReplyAction,
   askStatusAction,
+  askToExperienceAction,
   type FormState,
 } from "@/lib/members/actions";
 import type { AskView } from "@/lib/members/store";
@@ -85,14 +86,24 @@ export default function AskThread({
         ) : null}
       </form>
 
-      {ask.status === "accepted" && isRecipient && ask.replies.length > 0 ? (
-        <form action={askStatusAction} className="mt-1.5">
-          <input type="hidden" name="id" value={ask.id} />
-          <input type="hidden" name="status" value="closed" />
-          <button type="submit" className="wb-quiet hover:text-red">
-            这件事聊完了，关闭
-          </button>
-        </form>
+      {ask.status === "accepted" && ask.replies.length > 0 ? (
+        <div className="mt-1.5 flex flex-wrap items-baseline gap-4">
+          <form action={askToExperienceAction}>
+            <input type="hidden" name="id" value={ask.id} />
+            <button type="submit" className="wb-quiet hover:text-red">
+              把这次问答写成经验帖 →
+            </button>
+          </form>
+          {isRecipient ? (
+            <form action={askStatusAction}>
+              <input type="hidden" name="id" value={ask.id} />
+              <input type="hidden" name="status" value="closed" />
+              <button type="submit" className="wb-quiet hover:text-red">
+                聊完了，关闭
+              </button>
+            </form>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

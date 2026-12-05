@@ -1,0 +1,12 @@
+[Unit]
+Description=Run the Swift lab off-site backup daily
+
+[Timer]
+OnCalendar=*-*-* 03:20:00
+# If the machine was asleep at 03:20, run soon after boot instead of skipping
+# the day entirely.
+Persistent=true
+RandomizedDelaySec=20m
+
+[Install]
+WantedBy=timers.target

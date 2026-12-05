@@ -8,6 +8,7 @@ import {
 } from "@/lib/members/actions";
 import type { Profile } from "@/lib/members/store";
 import { places, countries } from "@/lib/members/places";
+import { whereabouts } from "@/lib/members/setup";
 import Avatar from "./Avatar";
 
 const initial: FormState = {};
@@ -118,6 +119,14 @@ export default function ProfileEditor({
 
   function choosePlace(value: string) {
     setCity(value);
+    if (!value) {
+      // "Don't show on the map" has to actually remove the point; leaving the
+      // old lat/lng behind made it impossible to opt out after opting in.
+      setLat("");
+      setLng("");
+      setCountry("");
+      return;
+    }
     const place = places.find((item) => item.city === value);
     if (place) {
       setLat(String(place.lat));
@@ -170,6 +179,25 @@ export default function ProfileEditor({
               placeholder="金融工程 · 硕士"
               className="wb-input"
             />
+          </label>
+
+          <label className="wb-field">
+            <span>现在处于</span>
+            <select
+              name="whereabouts"
+              defaultValue={member.profile.whereabouts ?? ""}
+              className="wb-select"
+            >
+              <option value="">— 不填 —</option>
+              {whereabouts.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+            <span className="wb-hint">
+              毕业之后改成「校友」，答案里就还找得到你。
+            </span>
           </label>
 
           <label className="wb-field">
@@ -253,9 +281,12 @@ export default function ProfileEditor({
               <input
                 name="now"
                 defaultValue={member.profile.now ?? ""}
-                placeholder="量化研究员 @ 某基金"
+                placeholder="Citadel @ 量化研究员"
                 className="wb-input"
               />
+              <span className="wb-hint">
+                写「机构 @ 身份」，「去向」页会按 @ 后面的机构归类。
+              </span>
             </label>
           </div>
 

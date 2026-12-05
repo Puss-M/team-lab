@@ -31,8 +31,16 @@ export const getPostBySlug = cache(async function getPostBySlug(slug: string, ty
   
   const realSlug = slug.replace(/\.mdx$/, '');
   const dir = type === 'blog' ? 'data/blog' : 'content/private/docs';
-  const filePath = path.join(rootDir, dir, `${realSlug}.mdx`);
-  
+
+  // `slug` comes from a URL segment, so `../` would escape the content
+  // directory and read any file on disk. Normalise and verify containment.
+  const baseDir = path.resolve(rootDir, dir);
+  const filePath = path.resolve(baseDir, `${realSlug}.mdx`);
+  if (!filePath.startsWith(baseDir + path.sep)) {
+    console.error(`Rejected path traversal in slug: ${slug}`);
+    return null;
+  }
+
   if (!fs.existsSync(filePath)) {
     return null;
   }

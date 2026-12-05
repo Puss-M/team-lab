@@ -44,6 +44,7 @@ The AI & Quant Trading Community at SWUFE — 西南财经大学 AI × 量化交
 | `/internal/me` `settings` | 档案编辑（含头像、路径时间线）、账号与密码 |
 | `/internal/handover` | **数据与交接**：导出、导入、快照、操作记录 |
 | `/internal/yearbook` | 年鉴：从数据自动生成，打印即 PDF |
+| `/internal/applications` | 管理员：公开站「加入」页收到的申请，一键发邀请码 |
 | `/internal/people` `invites` | 管理员：成员管理（重置密码、升降级、删除）、邀请码 |
 
 ---
@@ -57,7 +58,11 @@ The AI & Quant Trading Community at SWUFE — 西南财经大学 AI × 量化交
   空数据当成「新站点」——那会让下一次写入清空所有人。
 - **每次写入前自动快照。** 存 `var/backups/`，滚动保留 20 份。
 - **原子写入。** 先写临时文件再 rename，不会留下写一半的文件。
-- **一键导出** JSON + 可读 TXT。TXT 是给「将来代码跑不起来」的情况准备的。
+- **一键导出** JSON + 可读 TXT，头像是 base64 一起带走的。TXT 是给「将来代码
+  跑不起来」的情况准备的。
+- **可选异地备份**：`deploy/swift-backup.timer` + `scripts/offsite-backup.sh`，
+  配了 `BACKUP_TARGET` 才生效，没配就安静退出。
+- **改密码立刻踢掉旧会话**：cookie 里带 `sessionVersion`，不必等 14 天。
 - **导入前校验**：形状不对、没有成员的备份会被拒绝，不会覆盖现有数据。
 - **站内交接面板** `/internal/handover` 列出数据规模、最近写入、操作记录。
 - **`docs/HANDOVER.md`** 是给接手人的手册：服务器、域名、证书、故障排查、
@@ -84,7 +89,7 @@ SESSION_SECRET=...     # openssl rand -base64 32，生产环境必填
 
 ```bash
 npm run typecheck      # tsc --noEmit
-npm test               # node --test（数据加固、Markdown、限流、档案模型）
+npm test               # node --test（数据加固、时区、Markdown、限流、搜索、链接、档案模型）
 npm run lint           # eslint
 npm run build          # 生产构建（output: standalone）
 npm start              # 起 standalone 服务，自动补齐静态资源
@@ -111,6 +116,10 @@ npm start              # 起 standalone 服务，自动补齐静态资源
 | `rate.ts` | 登录 / 注册 / 改密码限流 |
 | `pure.ts` | 无依赖纯函数（档案完成度、邀请状态、标签解析…） |
 | `markdown.ts` | 成员长文的 Markdown 解析（不执行 MDX） |
+| `datetime.ts` | 活动时间：按 Asia/Shanghai 解析与展示 |
+| `urls.ts` | 链接校验（拒绝 javascript:/data:、内网地址、短链） |
+| `search-tokens.ts` | 搜索分词（空格与中文标点，AND 匹配） |
+| `schools.ts` | 学校名归一（UMD / 马里兰大学 → University of Maryland） |
 | `places.ts` | 城市 / 国家表，含别名归一 |
 | `topics.ts` | 动态分类 |
 

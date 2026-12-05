@@ -44,6 +44,21 @@ HOST=user@server ./deploy/release.sh
 脚本会依次执行类型检查和测试，构建，上传，切软链，重启，然后**用
 `/` 的健康检查确认返回 200**。任一步失败会自动切回上一个 release。
 
+## 旧版本清理
+
+`release.sh` 在健康检查通过后会删掉第 6 个及更早的 release（始终保留当前版本
+和可回滚的上一个版本）。每次发布都是一个完整 standalone 包，不清理的话小硬盘
+VPS 迟早写满——磁盘满了之后所有数据写入都会失败。
+
+## 异地备份（可选）
+
+```bash
+systemctl enable --now swift-backup.timer   # 每天 03:20 左右
+echo 'BACKUP_TARGET=user@host:/path' >> /srv/swift/.env
+```
+
+没配 `BACKUP_TARGET` 时脚本直接退出，装上不用也不会报错。
+
 ## DNS
 
 `team.gofintech.cn` 一条 A 记录指向服务器公网 IP。

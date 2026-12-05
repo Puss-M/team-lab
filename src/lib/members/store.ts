@@ -15,6 +15,12 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { jsonStore, dataPath } from "./db";
 import { normaliseCountry } from "./places";
+import { parseEventTime } from "./datetime";
+import { safeHttpUrl } from "./urls";
+import { tokenise, matchesAll } from "./search-tokens";
+import { canonicalSchool } from "./schools";
+
+export { safeHttpUrl } from "./urls";
 import {
   inviteStatus as inviteStatusPure,
   setupProgress as setupProgressPure,
@@ -100,6 +106,13 @@ export type Member = {
   passwordHash: string;
   role: "admin" | "member";
   createdAt: string;
+  /**
+   * Bumped on every password change. The session cookie carries the value it
+   * was issued with; a mismatch invalidates the cookie, so changing a password
+   * (or an admin reset) logs out every other device immediately instead of
+   * leaving them valid for the remaining two weeks.
+   */
+  sessionVersion?: number;
   profile: Profile;
 };
 
@@ -228,6 +241,20 @@ export type Experience = {
   archivedAt?: string;
 };
 
+/** An inbound request from the public /join form. */
+export type Application = {
+  id: string;
+  name: string;
+  contact: string;
+  github?: string;
+  direction: string;
+  message: string;
+  createdAt: string;
+  /** Set once an admin issues an invite from this application. */
+  invitedCode?: string;
+  dismissedAt?: string;
+};
+
 export type AuditEntry = {
   id: string;
   at: string;
@@ -248,6 +275,7 @@ export type Database = {
   notices: Notice[];
   asks: Ask[];
   experiences: Experience[];
+  applications: Application[];
   audit: AuditEntry[];
   /** Bumped by every write so clients can detect a stale page. */
   version: number;
@@ -264,6 +292,7 @@ const arrays = [
   "notices",
   "asks",
   "experiences",
+  "applications",
   "audit",
 ] as const;
 
@@ -318,6 +347,7 @@ export const store = jsonStore<Database>({
     notices: [],
     asks: [],
     experiences: [],
+    applications: [],
     audit: [],
     version: 0,
   }),
@@ -328,7 +358,10 @@ const readDb = () => store.read();
 
 type Outcome<R> = { data: Database; result: R } | { error: string };
 
-function mutate<R>(fn: (db: Database) => Outcome<R>): Promise<R> {
+function mutate<R>(
+  fn: (db: Database) => Outcome<R>,
+  options: { lowRisk?: boolean } = {}
+): Promise<R> {
   return store.mutate((db) => {
     const outcome = fn(db);
     if ("error" in outcome) return outcome;
@@ -336,7 +369,7 @@ function mutate<R>(fn: (db: Database) => Outcome<R>): Promise<R> {
     // forget to invalidate cached reads.
     outcome.data.version = (outcome.data.version ?? 0) + 1;
     return outcome;
-  });
+  }, options);
 }
 
 /* ------------------------------------------------------------------ */
@@ -423,6 +456,18 @@ export async function listMembers(): Promise<Member[]> {
   return [...db.members].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
 }
 
+/**
+ * Cache-busting avatar URL.
+ *
+ * The avatar route sets a short cache TTL, so with a bare `/internal/avatars/<id>`
+ * a member who just uploaded a new photo kept seeing the old one. The filename
+ * is already unique per upload, so it makes a perfect version token.
+ */
+export function avatarUrl(member: Member): string | undefined {
+  if (!member.profile.avatar) return undefined;
+  return `/internal/avatars/${member.id}?v=${encodeURIComponent(member.profile.avatar)}`;
+}
+
 export function publicProfile(member: Member) {
   const p = member.profile;
   return {
@@ -445,7 +490,7 @@ export function publicProfile(member: Member) {
     skills: p.skills ?? [],
     education: p.education ?? [],
     timeline: (p.timeline ?? []).slice().sort((a, b) => a.year.localeCompare(b.year)),
-    avatar: p.avatar ? `/internal/avatars/${member.id}` : undefined,
+    avatar: avatarUrl(member),
     contact: p.contact ?? "open",
     onboarded: !!p.onboardedAt,
     role: member.role,
@@ -535,9 +580,21 @@ export async function createMember(input: SignUpInput): Promise<Member> {
   });
 }
 
+/**
+ * A patch where the two coordinate fields may be explicitly cleared.
+ *
+ * `undefined` means "not provided, leave as is"; `null` means "remove". Without
+ * the distinction a member who had ever picked a city could never take
+ * themselves off the map.
+ */
+export type ProfilePatch = Omit<Partial<Profile>, "lat" | "lng"> & {
+  lat?: number | null;
+  lng?: number | null;
+};
+
 export async function updateProfile(
   memberId: string,
-  patch: Partial<Profile>
+  patch: ProfilePatch
 ): Promise<Member> {
   return mutate<Member>((db) => {
     const member = db.members.find((item) => item.id === memberId);
@@ -628,10 +685,15 @@ export async function updateProfile(
         .sort((a, b) => a.year.localeCompare(b.year));
     }
 
-    if (typeof patch.lat === "number" && Number.isFinite(patch.lat)) {
+    // Coordinates must be clearable: choosing "don't show on the map" has to be
+    // able to remove a point that was set before. `undefined` means "leave as
+    // is", `null` means "clear", a number means "set".
+    if (patch.lat === null) clean.lat = undefined;
+    else if (typeof patch.lat === "number" && Number.isFinite(patch.lat)) {
       clean.lat = Math.max(-85, Math.min(85, patch.lat));
     }
-    if (typeof patch.lng === "number" && Number.isFinite(patch.lng)) {
+    if (patch.lng === null) clean.lng = undefined;
+    else if (typeof patch.lng === "number" && Number.isFinite(patch.lng)) {
       clean.lng = Math.max(-180, Math.min(180, patch.lng));
     }
     if (Array.isArray(patch.links)) {
@@ -667,6 +729,7 @@ export async function changePassword(
     const row = db.members.find((item) => item.id === memberId);
     if (!row) return { error: "成员不存在" };
     row.passwordHash = passwordHash;
+    row.sessionVersion = (row.sessionVersion ?? 0) + 1;
     audit(db, { actorId: memberId, action: "member.password", target: memberId });
     return { data: db, result: null };
   });
@@ -693,6 +756,7 @@ export async function adminResetPassword(
     const row = db.members.find((item) => item.id === memberId);
     if (!row) return { error: "成员不存在" };
     row.passwordHash = passwordHash;
+    row.sessionVersion = (row.sessionVersion ?? 0) + 1;
     audit(db, {
       actorId,
       action: "member.password.reset",
@@ -907,7 +971,7 @@ export async function toggleLike(
     if (index >= 0) post.likes.splice(index, 1);
     else post.likes.push(memberId);
     return { data: db, result: post.likes.length };
-  });
+  }, { lowRisk: true });
 }
 
 export async function deletePost(postId: string, actorId: string): Promise<void> {
@@ -945,7 +1009,7 @@ export async function getFeed(
         city: author?.profile.city,
         role: author?.role ?? "member",
         avatar: author?.profile.avatar
-          ? `/internal/avatars/${post.authorId}`
+          ? `/internal/avatars/${post.authorId}?v=${encodeURIComponent(author?.profile.avatar ?? "")}`
           : undefined,
       },
       body: post.body,
@@ -1024,6 +1088,85 @@ function inviteCode(): string {
   return `SWIFT-${out}`;
 }
 
+/* ------------------------------------------------------------------ */
+/* Applications (public /join form)                                    */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Inbound "I'd like to join" messages.
+ *
+ * The public form used to open a `mailto:` link, which silently does nothing in
+ * many mobile WeChat/in-app browsers — the most likely visitors. Saving the
+ * message here means it always reaches an admin, and the admin can answer with
+ * an invite code in one step.
+ */
+export async function createApplication(input: {
+  name: string;
+  contact: string;
+  github?: string;
+  direction: string;
+  message: string;
+}): Promise<Application> {
+  const name = input.name.trim().slice(0, 60);
+  const contact = input.contact.trim().slice(0, 120);
+  const message = input.message.trim().slice(0, 2000);
+  if (!name) throw new Error("请填写称呼");
+  if (!contact) throw new Error("请留下邮箱或微信");
+  if (message.length < 10) throw new Error("多写几句，让我们知道你是谁");
+
+  return mutate<Application>((db) => {
+    // The same person submitting twice by accident should not create two rows.
+    const duplicate = db.applications.find(
+      (item) =>
+        !item.dismissedAt &&
+        item.contact.toLowerCase() === contact.toLowerCase() &&
+        Date.now() - new Date(item.createdAt).getTime() < 86_400_000
+    );
+    if (duplicate) return { data: db, result: duplicate };
+
+    const application: Application = {
+      id: randomBytes(8).toString("hex"),
+      name,
+      contact,
+      github: input.github?.trim().slice(0, 120) || undefined,
+      direction: input.direction.trim().slice(0, 40) || "先说声你好",
+      message,
+      createdAt: new Date().toISOString(),
+    };
+    db.applications.push(application);
+
+    for (const member of db.members) {
+      if (member.role !== "admin") continue;
+      pushNotice(db, {
+        memberId: member.id,
+        kind: "invite",
+        text: `新的加入申请：${name}`,
+        href: "/internal/applications",
+      });
+    }
+    return { data: db, result: application };
+  });
+}
+
+export async function listApplications(): Promise<Application[]> {
+  const db = await readDb();
+  return [...db.applications]
+    .filter((item) => !item.dismissedAt)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+}
+
+export async function dismissApplication(id: string, actorId: string) {
+  await mutate<null>((db) => {
+    const actor = db.members.find((m) => m.id === actorId);
+    if (!actor || actor.role !== "admin") return { error: "只有管理员可以处理" };
+    const item = db.applications.find((a) => a.id === id);
+    if (!item) return { error: "申请不存在" };
+    item.dismissedAt = new Date().toISOString();
+    audit(db, { actorId, action: "application.dismiss", target: id });
+    return { data: db, result: null };
+  });
+}
+
 export async function listInvites(): Promise<Invite[]> {
   const db = await readDb();
   return [...db.invites].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
@@ -1043,6 +1186,8 @@ export async function createInvite(input: {
   seats: number;
   days?: number;
   actorId?: string;
+  /** Issued from an application; marks it handled and records the code. */
+  applicationId?: string;
 }): Promise<Invite> {
   const seats = Math.max(1, Math.min(200, Math.floor(input.seats) || 1));
   const days = input.days ? Math.max(1, Math.min(365, Math.floor(input.days))) : undefined;
@@ -1064,11 +1209,22 @@ export async function createInvite(input: {
       usedBy: [],
     };
     db.invites.push(invite);
+
+    if (input.applicationId) {
+      const application = db.applications.find(
+        (item) => item.id === input.applicationId
+      );
+      if (application) {
+        application.invitedCode = code;
+        application.dismissedAt = application.dismissedAt ?? new Date().toISOString();
+      }
+    }
+
     audit(db, {
       actorId: input.actorId,
       action: "invite.create",
       target: code,
-      detail: `${seats} 个名额`,
+      detail: `${seats} 个名额${input.applicationId ? "（来自申请）" : ""}`,
     });
     return { data: db, result: invite };
   });
@@ -1128,7 +1284,7 @@ export async function markNoticesRead(memberId: string): Promise<void> {
       if (notice.memberId === memberId && !notice.readAt) notice.readAt = now;
     }
     return { data: db, result: null };
-  });
+  }, { lowRisk: true });
 }
 
 /* ------------------------------------------------------------------ */
@@ -1237,9 +1393,11 @@ export async function listEvents(viewerId: string): Promise<EventView[]> {
     });
 }
 
-/** The next event, for the dashboard. */
-export async function nextEvent(): Promise<EventView | undefined> {
-  const rows = await listEvents("");
+/** The next event, for the dashboard. Pass the viewer so `attending` is right. */
+export async function nextEvent(
+  viewerId = ""
+): Promise<EventView | undefined> {
+  const rows = await listEvents(viewerId);
   return rows.find((event) => !event.past);
 }
 
@@ -1255,8 +1413,12 @@ export async function createEvent(input: {
 }): Promise<Event> {
   const title = input.title.trim();
   if (!title) throw new Error("请填写活动名称");
-  const startsAt = new Date(input.startsAt);
-  if (Number.isNaN(startsAt.getTime())) throw new Error("开始时间格式不对");
+  // A bare datetime-local value has no zone; parse it as the club's wall clock
+  // so a UTC server does not shift every event by eight hours.
+  const startsAt = parseEventTime(input.startsAt);
+  if (!startsAt) throw new Error("开始时间格式不对");
+  const endsAt = input.endsAt ? parseEventTime(input.endsAt) : null;
+  if (input.endsAt && !endsAt) throw new Error("结束时间格式不对");
 
   return mutate<Event>((db) => {
     const author = db.members.find((m) => m.id === input.authorId);
@@ -1267,9 +1429,11 @@ export async function createEvent(input: {
       title: title.slice(0, 120),
       body: input.body?.trim().slice(0, 2000) || undefined,
       startsAt: startsAt.toISOString(),
-      endsAt: input.endsAt ? new Date(input.endsAt).toISOString() : undefined,
+      endsAt: endsAt ? endsAt.toISOString() : undefined,
       place: input.place?.trim().slice(0, 80) || undefined,
-      link: input.link?.trim().slice(0, 300) || undefined,
+      // Rendered directly as an href, so only http(s) may through: a
+      // `javascript:` link in an event would be stored XSS.
+      link: safeHttpUrl(input.link),
       capacity:
         input.capacity && input.capacity > 0
           ? Math.min(500, Math.floor(input.capacity))
@@ -1541,7 +1705,7 @@ function askView(db: Database, ask: Ask): AskView {
       id,
       name: member?.profile.name || member?.name || "已离开的成员",
       cohort: member?.profile.cohort,
-      avatar: member?.profile.avatar ? `/internal/avatars/${id}` : undefined,
+      avatar: member ? avatarUrl(member) : undefined,
     };
   };
   return { ...ask, from: person(ask.fromId), to: person(ask.toId) };
@@ -1759,7 +1923,7 @@ export async function listExperiences(filter?: {
           name: author?.profile.name || author?.name || "已离开的成员",
           cohort: author?.profile.cohort,
           avatar: author?.profile.avatar
-            ? `/internal/avatars/${item.authorId}`
+            ? `/internal/avatars/${item.authorId}?v=${encodeURIComponent(author?.profile.avatar ?? "")}`
             : undefined,
         },
       };
@@ -1851,6 +2015,43 @@ export async function verifyExperience(id: string, actorId: string) {
   });
 }
 
+/**
+ * Turns an answered ask into a public experience post.
+ *
+ * A good one-to-one answer is wasted if it only ever reaches one junior. This
+ * copies both sides into a draft the recipient can edit before publishing — it
+ * is a starting point, not an automatic publication.
+ */
+export async function askToExperienceDraft(
+  askId: string,
+  actorId: string
+): Promise<{ title: string; body: string }> {
+  const db = await readDb();
+  const ask = db.asks.find((item) => item.id === askId);
+  if (!ask) throw new Error("求助不存在");
+  if (ask.toId !== actorId && ask.fromId !== actorId) {
+    throw new Error("这不是你的求助");
+  }
+  if (ask.replies.length === 0) throw new Error("这条求助还没有回复，先聊完再沉淀");
+
+  const nameOf = (id: string) =>
+    db.members.find((member) => member.id === id)?.profile.name ?? "成员";
+  const parts = [
+    `## 有人问`,
+    ask.message,
+    "",
+    `## 回答`,
+    ...ask.replies.map((reply) => `**${nameOf(reply.authorId)}**：${reply.body}`),
+    "",
+    "## 补充",
+    "",
+  ];
+  return {
+    title: ask.topic.slice(0, 120),
+    body: parts.join("\n").slice(0, 20_000),
+  };
+}
+
 export async function archiveExperience(id: string, actorId: string) {
   await mutate<null>((db) => {
     const item = db.experiences.find((row) => row.id === id);
@@ -1884,7 +2085,7 @@ export async function destinationGroups(): Promise<
   for (const member of db.members) {
     if (!member.profile.visible) continue;
     for (const edu of member.profile.education ?? []) {
-      const name = edu.school?.trim();
+      const name = canonicalSchool(edu.school);
       if (!name) continue;
       const key = `school:${name}`;
       const group =
@@ -1894,8 +2095,19 @@ export async function destinationGroups(): Promise<
     }
     const now = member.profile.now;
     if (now) {
-      // "Citadel · 量化研究员" → company name before the separator.
-      const company = now.split(/[·|@]/)[0]?.trim();
+      // Two shapes are common in the wild:
+      //   "量化研究员 @ 某基金"  → the org follows the @
+      //   "Citadel · 量化研究员" → the org comes before the separator
+      // Treating everything before `@` as the company filed people under
+      // "量化研究员" and "在读". Prefer the segment after an `@`, else the
+      // first segment, and ignore generic words that are not orgs.
+      const parts = now.split(/[·|@]/).map((part) => part.trim()).filter(Boolean);
+      const at = now.indexOf("@");
+      const candidate = at >= 0 ? parts[1] : parts[0];
+      const company =
+        candidate && !/^(在读|深造|实习|工作|间隔年|校友|学生|研究生|本科生)$/.test(candidate)
+          ? candidate
+          : undefined;
       if (company && company.length > 1 && company.length < 40) {
         const key = `company:${company}`;
         const group =
@@ -2010,8 +2222,9 @@ export type SearchHit = {
 };
 
 export async function search(query: string): Promise<SearchHit[]> {
-  const q = query.trim().toLowerCase();
-  if (q.length < 1) return [];
+  const terms = tokenise(query);
+  if (terms.length === 0) return [];
+  const matches = (haystack: string) => matchesAll(haystack, terms);
 
   const db = await readDb();
   const hits: SearchHit[] = [];
@@ -2020,7 +2233,7 @@ export async function search(query: string): Promise<SearchHit[]> {
 
   for (const post of db.posts) {
     if (post.deletedAt) continue;
-    if (!post.body.toLowerCase().includes(q)) continue;
+    if (!matches(post.body)) continue;
     hits.push({
       kind: "post",
       title: nameOf(post.authorId),
@@ -2041,11 +2254,12 @@ export async function search(query: string): Promise<SearchHit[]> {
       ...(member.profile.helpWith ?? []),
       ...(member.profile.interests ?? []),
       ...(member.profile.skills ?? []),
+      ...(member.profile.education ?? []).flatMap((edu) => [edu.school, edu.field]),
+      ...(member.profile.timeline ?? []).flatMap((entry) => [entry.org, entry.title]),
     ]
       .filter(Boolean)
-      .join(" ")
-      .toLowerCase();
-    if (!hay.includes(q)) continue;
+      .join(" ");
+    if (!matches(hay)) continue;
     hits.push({
       kind: "member",
       title: member.profile.name,
@@ -2056,13 +2270,25 @@ export async function search(query: string): Promise<SearchHit[]> {
     });
   }
 
+  for (const announcement of db.announcements) {
+    if (announcement.archivedAt) continue;
+    const hay = [announcement.title, announcement.body].filter(Boolean).join(" ");
+    if (!matches(hay)) continue;
+    hits.push({
+      kind: "post",
+      title: announcement.title,
+      snippet: announcement.body.slice(0, 160),
+      href: "/internal/announcements#" + announcement.id,
+    });
+  }
+
   for (const item of db.experiences) {
     if (item.archivedAt) continue;
     const hay = [item.title, item.body, item.school, item.company, ...item.tags]
       .filter(Boolean)
       .join(" ")
       .toLowerCase();
-    if (!hay.includes(q)) continue;
+    if (!matches(hay)) continue;
     hits.push({
       kind: "experience",
       title: item.title,
@@ -2073,8 +2299,8 @@ export async function search(query: string): Promise<SearchHit[]> {
 
   for (const project of db.projects) {
     if (project.archivedAt) continue;
-    const hay = (project.title + " " + (project.summary ?? "")).toLowerCase();
-    if (!hay.includes(q)) continue;
+    const hay = project.title + " " + (project.summary ?? "");
+    if (!matches(hay)) continue;
     hits.push({
       kind: "project",
       title: project.title,
@@ -2085,8 +2311,8 @@ export async function search(query: string): Promise<SearchHit[]> {
 
   for (const resource of db.resources) {
     if (resource.archivedAt) continue;
-    const hay = (resource.title + " " + (resource.note ?? "")).toLowerCase();
-    if (!hay.includes(q)) continue;
+    const hay = resource.title + " " + (resource.note ?? "");
+    if (!matches(hay)) continue;
     hits.push({
       kind: "resource",
       title: resource.title,
@@ -2097,14 +2323,8 @@ export async function search(query: string): Promise<SearchHit[]> {
 
   for (const event of db.events) {
     if (event.cancelledAt) continue;
-    const hay = (
-      event.title +
-      " " +
-      (event.body ?? "") +
-      " " +
-      (event.place ?? "")
-    ).toLowerCase();
-    if (!hay.includes(q)) continue;
+    const hay = [event.title, event.body, event.place].filter(Boolean).join(" ");
+    if (!matches(hay)) continue;
     hits.push({
       kind: "event",
       title: event.title,
@@ -2119,6 +2339,52 @@ export async function search(query: string): Promise<SearchHit[]> {
 /* ------------------------------------------------------------------ */
 /* Export / import / restore                                           */
 /* ------------------------------------------------------------------ */
+
+/**
+ * The avatar files, base64-encoded, keyed by filename.
+ *
+ * `members.json` only stores the filename, so a backup of the JSON alone
+ * restored every profile with a broken photo. The bundle carries the bytes.
+ */
+export async function exportAvatars(): Promise<Record<string, string>> {
+  try {
+    const entries = await fs.readdir(AVATAR_DIR);
+    const out: Record<string, string> = {};
+    for (const entry of entries) {
+      if (entry.startsWith(".")) continue;
+      const bytes = await fs.readFile(path.join(AVATAR_DIR, entry));
+      // A soft cap: an oversized photo would make the backup file unmanageable.
+      if (bytes.byteLength > 600 * 1024) continue;
+      out[entry] = bytes.toString("base64");
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Restores avatar files from a bundle. Unknown or unsafe names are skipped. */
+export async function importAvatars(
+  files: Record<string, string> | undefined
+): Promise<number> {
+  if (!files) return 0;
+  await fs.mkdir(AVATAR_DIR, { recursive: true });
+  let written = 0;
+  for (const [name, b64] of Object.entries(files)) {
+    // Guard against a crafted bundle writing outside the avatar directory.
+    if (!/^[A-Za-z0-9._-]+\.(jpg|png|webp)$/.test(name)) continue;
+    try {
+      await fs.writeFile(
+        path.join(AVATAR_DIR, name),
+        Buffer.from(b64, "base64")
+      );
+      written += 1;
+    } catch {
+      // A single unreadable avatar must not abort a whole restore.
+    }
+  }
+  return written;
+}
 
 export async function exportDatabase(): Promise<Database> {
   return readDb();
@@ -2156,7 +2422,12 @@ export async function exportBundle(): Promise<{
     lines.push(`## ${item.title}（${item.kind} · ${item.authorId ? name(item.authorId) : ""}）`);
     lines.push(item.body, "");
   }
-  return { json: JSON.stringify(db, null, 2), text: lines.join("\n") };
+  // Include avatars so one file restores the whole site, photos included.
+  const avatars = await exportAvatars();
+  return {
+    json: JSON.stringify({ ...db, avatars }, null, 2),
+    text: lines.join("\n"),
+  };
 }
 
 /**
@@ -2177,10 +2448,15 @@ export async function importDatabase(raw: string): Promise<{ counts: Record<stri
   if (!db.members.every((member) => member?.id && member?.email && member?.passwordHash)) {
     throw new Error("成员数据不完整，拒绝导入");
   }
+  const payload = parsed as { avatars?: Record<string, string> };
   await store.replace(db, "import");
+  const avatars = await importAvatars(payload.avatars);
   return {
-    counts: Object.fromEntries(
-      arrays.map((key) => [key, (db[key] as unknown[]).length])
-    ),
+    counts: {
+      ...Object.fromEntries(
+        arrays.map((key) => [key, (db[key] as unknown[]).length])
+      ),
+      avatars,
+    },
   };
 }

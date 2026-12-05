@@ -46,9 +46,13 @@ export class StoreCorruptError extends Error {
 export type JsonStore<T> = {
   file: string;
   read: () => Promise<T>;
-  /** Serialised read-modify-write. Returns the updater's result. */
+  /**
+   * Serialised read-modify-write. Returns the updater's result.
+   * `lowRisk` skips the pre-write snapshot for churn that cannot lose data.
+   */
   mutate: <R>(
-    updater: (draft: T) => { data: T; result: R } | { error: string }
+    updater: (draft: T) => { data: T; result: R } | { error: string },
+    options?: { lowRisk?: boolean }
   ) => Promise<R>;
   /** Replace the whole document (import / restore). Takes a safety backup. */
   replace: (next: T, reason?: string) => Promise<void>;
@@ -69,7 +73,7 @@ function stamp(): string {
 
 export function jsonStore<T>(options: Options<T>): JsonStore<T> {
   const file = dataPath(options.name);
-  const snapshots = options.snapshots ?? 20;
+  const snapshots = options.snapshots ?? 8;
 
   let cache: { mtimeMs: number; data: T } | null = null;
   let quarantined: string | null = null;
@@ -132,13 +136,34 @@ export function jsonStore<T>(options: Options<T>): JsonStore<T> {
     }
   }
 
-  async function prune(keep: number) {
+  /**
+   * Tiered retention.
+   *
+   * v0 kept a flat 20 snapshots and took one on every write, which a busy
+   * evening of likes and "mark all read" could flush clean — the 20 newest
+   * files were all from the last ten minutes, and the state from yesterday was
+   * gone. Now the newest few are kept at full resolution and the rest are
+   * thinned to one per day, so a full day can never be erased by churn.
+   */
+  async function prune(keepRecent: number) {
     try {
-      const entries = await fs.readdir(BACKUP_DIR);
-      const mine = entries
-        .filter((entry) => entry.startsWith(`${options.name}.`))
+      const entries = (await fs.readdir(BACKUP_DIR))
+        .filter((entry) => entry.startsWith(`${options.name}.`) && entry.endsWith(".json"))
         .sort();
-      const excess = mine.slice(0, Math.max(0, mine.length - keep));
+
+      const newest = entries.slice(-keepRecent);
+      const older = entries.slice(0, Math.max(0, entries.length - keepRecent));
+
+      // One file per calendar day among the older ones, keeping the latest.
+      const byDay = new Map<string, string>();
+      for (const entry of older) {
+        // members.json.2026-12-05T13-44-02-123Z.json → 2026-12-05
+        const day = entry.slice(options.name.length + 1, options.name.length + 11);
+        byDay.set(day, entry);
+      }
+      const keep = new Set<string>([...newest, ...byDay.values()]);
+      const excess = entries.filter((entry) => !keep.has(entry));
+
       await Promise.all(
         excess.map((entry) =>
           fs.rm(path.join(BACKUP_DIR, entry), { force: true })
@@ -149,9 +174,16 @@ export function jsonStore<T>(options: Options<T>): JsonStore<T> {
     }
   }
 
-  async function write(next: T, reason = "write") {
+  /**
+   * Takes a snapshot, unless this write is marked low-risk.
+   *
+   * Likes and read-marks fire constantly and cannot lose meaningful data, so
+   * snapshotting them would only churn the retention window. Structural writes
+   * (profile, invites, asks, experiences, imports) always snapshot.
+   */
+  async function write(next: T, reason: string) {
     await fs.mkdir(DATA_DIR, { recursive: true });
-    await snapshot(reason);
+    if (reason !== "low") await snapshot(reason);
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
     await fs.writeFile(tmp, JSON.stringify(next, null, 2), "utf8");
     await fs.rename(tmp, file);
@@ -160,7 +192,8 @@ export function jsonStore<T>(options: Options<T>): JsonStore<T> {
   }
 
   function mutate<R>(
-    updater: (draft: T) => { data: T; result: R } | { error: string }
+    updater: (draft: T) => { data: T; result: R } | { error: string },
+    options2: { lowRisk?: boolean } = {}
   ): Promise<R> {
     const run = chain.then(async () => {
       if (quarantined && !(await fileIsHealthy())) {
@@ -170,7 +203,7 @@ export function jsonStore<T>(options: Options<T>): JsonStore<T> {
       const draft: T = JSON.parse(JSON.stringify(current));
       const outcome = updater(draft);
       if ("error" in outcome) throw new Error(outcome.error);
-      await write(outcome.data);
+      await write(outcome.data, options2.lowRisk ? "low" : "write");
       return outcome.result;
     });
     chain = run.catch(() => undefined);
@@ -193,17 +226,26 @@ export function jsonStore<T>(options: Options<T>): JsonStore<T> {
     file,
     read,
     mutate,
-    async replace(next, reason = "replace") {
-      await fs.mkdir(DATA_DIR, { recursive: true });
-      // Replacing is the one write that must never be blocked by a corrupt
-      // file: the caller is restoring from a backup on purpose.
-      quarantined = null;
-      await snapshot(reason);
-      const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-      await fs.writeFile(tmp, JSON.stringify(next, null, 2), "utf8");
-      await fs.rename(tmp, file);
-      const stat = await fs.stat(file);
-      cache = { mtimeMs: stat.mtimeMs, data: next };
+    /**
+     * Wholesale replacement (import / restore). Runs through the same write
+     * chain so it cannot interleave with a concurrent mutate and produce a
+     * file that is neither the import nor the edit.
+     */
+    replace(next, reason = "replace") {
+      const run = chain.then(async () => {
+        await fs.mkdir(DATA_DIR, { recursive: true });
+        // Replacing is the one write that must never be blocked by a corrupt
+        // file: the caller is restoring from a backup on purpose.
+        quarantined = null;
+        await snapshot(reason);
+        const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
+        await fs.writeFile(tmp, JSON.stringify(next, null, 2), "utf8");
+        await fs.rename(tmp, file);
+        const stat = await fs.stat(file);
+        cache = { mtimeMs: stat.mtimeMs, data: next };
+      });
+      chain = run.catch(() => undefined);
+      return run;
     },
   };
 }

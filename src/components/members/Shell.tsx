@@ -2,16 +2,19 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Avatar from "./Avatar";
+import { signOutAction } from "@/lib/members/actions";
 
 /**
  * Workbench shell for the internal space.
  *
- * Deliberately different from the public site: a compact top bar, a real bottom
- * tab bar on phones (most members arrive by scanning a QR code), and everything
- * else folded into a sheet. Nothing here is decorative — the first content line
- * has to fit above the fold on a 390px screen.
+ * Two chromes, one DOM: a compact top bar with real desktop navigation and a
+ * bottom tab bar on phones (most members arrive by scanning a QR code). The v0
+ * mistake was hiding both the tabs and the menu button at >=768px, which left
+ * desktop with no way to reach 地球/去向/经验/项目 or sign out at all.
+ *
+ * Search is a plain GET form so it works without JS, and `/` focuses it.
  */
 
 export type ShellMember = {
@@ -25,10 +28,44 @@ export type ShellMember = {
 
 const tabs = [
   { href: "/internal", cn: "首页", en: "Home", match: (p: string) => p === "/internal" },
-  { href: "/internal/members", cn: "找人", en: "People", match: (p: string) => p.startsWith("/internal/members") && !p.startsWith("/internal/members?") },
-  { href: "/internal/map", cn: "地球", en: "Map", match: (p: string) => p.startsWith("/internal/map") || p.startsWith("/internal/destinations") },
-  { href: "/internal/notices", cn: "收件", en: "Inbox", match: (p: string) => p.startsWith("/internal/notices") || p.startsWith("/internal/asks") },
-  { href: "/internal/me", cn: "我", en: "Me", match: (p: string) => p.startsWith("/internal/me") || p.startsWith("/internal/settings") || p.startsWith("/internal/setup") },
+  {
+    href: "/internal/members",
+    cn: "找人",
+    en: "People",
+    match: (p: string) => p.startsWith("/internal/members"),
+  },
+  {
+    href: "/internal/map",
+    cn: "地球",
+    en: "Map",
+    match: (p: string) =>
+      p.startsWith("/internal/map") || p.startsWith("/internal/destinations"),
+  },
+  {
+    href: "/internal/notices",
+    cn: "收件",
+    en: "Inbox",
+    match: (p: string) =>
+      p.startsWith("/internal/notices") || p.startsWith("/internal/asks"),
+  },
+  {
+    href: "/internal/me",
+    cn: "我",
+    en: "Me",
+    match: (p: string) =>
+      p.startsWith("/internal/me") ||
+      p.startsWith("/internal/settings") ||
+      p.startsWith("/internal/setup"),
+  },
+];
+
+/** Primary desktop row: the things people do daily. */
+const primaryNav = [
+  { href: "/internal/feed", cn: "新鲜事" },
+  { href: "/internal/members", cn: "找人" },
+  { href: "/internal/experiences", cn: "经验" },
+  { href: "/internal/map", cn: "地球" },
+  { href: "/internal/events", cn: "活动" },
 ];
 
 const groups = [
@@ -66,6 +103,24 @@ const groups = [
   },
 ];
 
+/** Everything not in the primary row, for the desktop "更多" menu. */
+const moreNav = [
+  { href: "/internal/destinations", cn: "去向" },
+  { href: "/internal/projects", cn: "项目" },
+  { href: "/internal/resources", cn: "资源" },
+  { href: "/internal/announcements", cn: "公告" },
+  { href: "/internal/docs", cn: "资料" },
+  { href: "/internal/asks", cn: "我的求助" },
+];
+
+const adminNav = [
+  { href: "/internal/applications", cn: "加入申请" },
+  { href: "/internal/invites", cn: "邀请码" },
+  { href: "/internal/people", cn: "成员管理" },
+  { href: "/internal/handover", cn: "数据与交接" },
+  { href: "/internal/yearbook", cn: "年鉴" },
+];
+
 export default function Shell({
   member,
   unread,
@@ -77,7 +132,37 @@ export default function Shell({
 }) {
   const pathname = usePathname() || "/internal";
   const [open, setOpen] = useState(false);
+  const [closedFor, setClosedFor] = useState<string | null>(null);
   const needsSetup = member.setupDone < member.setupTotal;
+
+  // Close the mobile sheet whenever navigation happens.
+  if (closedFor !== pathname) {
+    setClosedFor(pathname);
+    if (open) setOpen(false);
+  }
+
+  // `/` jumps to search, like every other tool. Ignored while typing.
+  useEffect(() => {
+    function onKey(event: KeyboardEvent) {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey) return;
+      const target = event.target as HTMLElement | null;
+      const typing =
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable);
+      if (typing) return;
+      const input = document.getElementById("wb-q");
+      if (input instanceof HTMLInputElement) {
+        event.preventDefault();
+        input.focus();
+        input.select();
+      }
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   const isActive = (href: string) =>
     href === "/internal" ? pathname === "/internal" : pathname.startsWith(href);
@@ -92,7 +177,59 @@ export default function Shell({
             <span className="wb-brand-en">Inside</span>
           </Link>
 
+          {/* Desktop primary navigation */}
+          <nav className="wb-primary" aria-label="主导航">
+            {primaryNav.map((item) => (
+              <Link
+                key={item.href}
+                href={item.href}
+                className={`wb-primary-link${isActive(item.href) ? " is-active" : ""}`}
+                aria-current={isActive(item.href) ? "page" : undefined}
+              >
+                {item.cn}
+              </Link>
+            ))}
+            <details className="wb-more">
+              <summary>更多</summary>
+              <div className="wb-more-panel">
+                {moreNav.map((item) => (
+                  <Link key={item.href} href={item.href}>
+                    {item.cn}
+                  </Link>
+                ))}
+                {member.role === "admin" ? (
+                  <>
+                    <p className="wb-more-title">管理</p>
+                    {adminNav.map((item) => (
+                      <Link key={item.href} href={item.href}>
+                        {item.cn}
+                      </Link>
+                    ))}
+                  </>
+                ) : null}
+                <p className="wb-more-title">账号</p>
+                <Link href="/internal/settings">账号安全</Link>
+                <form action={signOutAction}>
+                  <button type="submit">退出登录</button>
+                </form>
+              </div>
+            </details>
+          </nav>
+
           <div className="wb-bar-actions">
+            <form action="/internal/search" className="wb-search" role="search">
+              <label htmlFor="wb-q" className="sr-only">
+                搜索
+              </label>
+              <input
+                id="wb-q"
+                name="q"
+                type="search"
+                placeholder="搜索 · 按 / 聚焦"
+                autoComplete="off"
+              />
+            </form>
+
             <Link
               href="/internal/notices"
               className="wb-icon-btn"
@@ -103,6 +240,7 @@ export default function Shell({
                 <span className="wb-badge">{unread > 99 ? "99+" : unread}</span>
               ) : null}
             </Link>
+
             <button
               type="button"
               onClick={() => setOpen((value) => !value)}
@@ -112,6 +250,7 @@ export default function Shell({
             >
               菜单
             </button>
+
             <Link href="/internal/me" className="wb-avatar-link wb-only-wide">
               <Avatar name={member.name} src={member.avatar} size={26} />
               <span className="wb-avatar-name">{member.name}</span>
@@ -129,7 +268,6 @@ export default function Shell({
                     <Link
                       key={link.href}
                       href={link.href}
-                      onClick={() => setOpen(false)}
                       className={isActive(link.href) ? "is-active" : undefined}
                     >
                       {link.cn}
@@ -142,18 +280,11 @@ export default function Shell({
               <div className="wb-sheet-group">
                 <p className="wb-sheet-title">管理</p>
                 <div className="wb-sheet-links">
-                  <Link href="/internal/invites" onClick={() => setOpen(false)}>
-                    邀请码
-                  </Link>
-                  <Link href="/internal/people" onClick={() => setOpen(false)}>
-                    成员管理
-                  </Link>
-                  <Link href="/internal/handover" onClick={() => setOpen(false)}>
-                    数据与交接
-                  </Link>
-                  <Link href="/internal/yearbook" onClick={() => setOpen(false)}>
-                    年鉴
-                  </Link>
+                  {adminNav.map((item) => (
+                    <Link key={item.href} href={item.href}>
+                      {item.cn}
+                    </Link>
+                  ))}
                 </div>
               </div>
             ) : null}
@@ -161,7 +292,7 @@ export default function Shell({
               <Link href="/" className="wb-quiet">
                 返回公开站
               </Link>
-              <form action="/internal/signout" method="get">
+              <form action={signOutAction}>
                 <button type="submit" className="wb-quiet">
                   退出
                 </button>
@@ -194,7 +325,9 @@ export default function Shell({
               aria-current={active ? "page" : undefined}
             >
               <span className="wb-tab-cn">{tab.cn}</span>
-              {badge > 0 ? <span className="wb-badge">{badge > 99 ? "99+" : badge}</span> : null}
+              {badge > 0 ? (
+                <span className="wb-badge">{badge > 99 ? "99+" : badge}</span>
+              ) : null}
             </Link>
           );
         })}

@@ -46,13 +46,25 @@ sudo -u swift ls -la /srv/swift/var/backups | tail -5
 
 ## 3. 数据安全机制（重要）
 
-代码里有三层保护，换了实现也别把它们弄丢：
+代码里有四层保护，换了实现也别把它们弄丢：
 
 1. **文件损坏时拒绝写入。** `src/lib/members/db.ts` 读到无法解析的 JSON 时，
    会把坏文件重命名为 `members.json.corrupt-<时间>`，然后**拒绝一切写入**，
    直到有人手动恢复。它不会把空数据当成「新站点」——那会让下一次写入清空所有人。
-2. **每次写入前自动快照。** 快照在 `backups/`，滚动保留 20 份。写坏了就复制回来。
+2. **结构性写入前自动快照。** 快照在 `backups/`。点赞、「全部已读」这类高频且
+   不会丢数据的操作**不**触发快照——否则一个活跃的晚上就能把保留窗口冲干净。
+   保留策略分层：最近 8 次全留，更早的每天留一份。
 3. **原子写入。** 先写临时文件再 `rename`，所以不会出现写一半的文件。
+   导入/恢复也走同一条串行队列，不会和正在进行的写入互相踩。
+4. **头像也在备份里。** 导出的 JSON 带 `avatars` 字段（base64），
+   恢复时一并写回；否则换机之后每个人的头像都会 404。
+
+### 会话与密码
+
+- Session cookie 里带 `sessionVersion`。改密码或管理员重置后，**所有旧 cookie
+  立刻失效**，不必等 14 天过期。
+- 登录同时按「邮箱」和「IP」两个维度限流，换邮箱爆破和针对单人的锁定都挡住了。
+- 退出登录是 POST，不是 GET。用链接打开只会看到一个确认按钮。
 
 ## 4. 部署
 
@@ -167,6 +179,27 @@ DATA_DIR=/tmp/restore-test SESSION_SECRET=dev-secret-at-least-16 npm run dev
 
 打开 `http://localhost:3000/internal/members`，确认能看到成员。
 看完删掉 `/tmp/restore-test`。
+
+## 9.5 异地备份（可选，强烈建议）
+
+站内快照和服务器在同一块磁盘上：它能救「改坏了」，救不了「服务器没了」。
+
+```bash
+# 装一次
+cp deploy/swift-backup.service /etc/systemd/system/
+cp deploy/swift-backup.timer   /etc/systemd/system/
+systemctl daemon-reload
+systemctl enable --now swift-backup.timer
+
+# 配置目标（rsync 可达即可：另一台机器、NAS、对象存储的挂载点）
+echo 'BACKUP_TARGET=user@backup-host:/srv/backups/swift' | sudo tee -a /srv/swift/.env
+echo 'BACKUP_KEEP_DAYS=90' | sudo tee -a /srv/swift/.env
+
+# 立刻验证一次
+sudo -u swift /srv/swift/current/scripts/offsite-backup.sh
+```
+
+没配 `BACKUP_TARGET` 时脚本直接退出 0，所以装上忘了也没关系。
 
 ## 10. 代码地图
 
