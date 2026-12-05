@@ -134,6 +134,7 @@ export default function ExperienceForm({
           name="title"
           required
           maxLength={120}
+          defaultValue={draftTitle ?? ""}
           className="wb-input"
           placeholder="27 fall 金工申请：从 3 月定校到 11 月拿 offer"
         />

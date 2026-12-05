@@ -34,16 +34,32 @@ export default function PersonActions({
   return (
     <div>
       <div className="mt-2 flex flex-wrap gap-2">
-        <form action={formAction} className="inline">
-          <input type="hidden" name="id" value={id} />
-          <button
-            type="submit"
-            disabled={pending}
-            className="wb-btn wb-btn-quiet wb-btn-sm"
+        {!isSelf ? (
+          <form
+            action={formAction}
+            className="inline"
+            onSubmit={(event) => {
+              if (
+                !window.confirm(
+                  `重置「${name}」的密码？会生成一个临时密码，对方现有的登录全部失效。`
+                )
+              ) {
+                event.preventDefault();
+              }
+            }}
           >
-            {pending ? "生成中…" : "重置密码"}
-          </button>
-        </form>
+            <input type="hidden" name="id" value={id} />
+            <button
+              type="submit"
+              disabled={pending}
+              className="wb-btn wb-btn-quiet wb-btn-sm"
+            >
+              {pending ? "生成中…" : "重置密码"}
+            </button>
+          </form>
+        ) : (
+          <span className="wb-quiet">改自己的密码请去「账号安全」</span>
+        )}
 
         {!isSelf ? (
           <form

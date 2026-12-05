@@ -36,7 +36,12 @@ export default async function EventsPage() {
           <h2 className="wb-section-title">即将开始</h2>
           <span className="wb-quiet">{upcoming.length}</span>
         </div>
-        <EventList items={upcoming} viewerId={member.id} empty="近期没有活动安排。" />
+        <EventList
+          items={upcoming}
+          viewerId={member.id}
+          empty="近期没有活动安排。"
+          canManage={member.role === "admin"}
+        />
       </section>
 
       {past.length > 0 ? (
@@ -47,7 +52,12 @@ export default async function EventsPage() {
             </h2>
             <span className="wb-quiet">{past.length}</span>
           </div>
-          <EventList items={past} viewerId={member.id} past />
+          <EventList
+            items={past}
+            viewerId={member.id}
+            past
+            canManage={member.role === "admin"}
+          />
         </section>
       ) : null}
     </div>

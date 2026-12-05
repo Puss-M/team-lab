@@ -281,11 +281,11 @@ export default function ProfileEditor({
               <input
                 name="now"
                 defaultValue={member.profile.now ?? ""}
-                placeholder="Citadel @ 量化研究员"
+                placeholder="量化研究员 @ Citadel"
                 className="wb-input"
               />
               <span className="wb-hint">
-                写「机构 @ 身份」，「去向」页会按 @ 后面的机构归类。
+                写「身份 @ 机构」或「机构 · 身份」。「去向」页取 @ 后面那一段当机构。
               </span>
             </label>
           </div>

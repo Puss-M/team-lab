@@ -151,7 +151,9 @@ export default async function YearbookPage({ searchParams }: Props) {
                 <Avatar
                   name={row.profile.name || row.name}
                   src={
-                    row.profile.avatar ? `/internal/avatars/${row.id}` : undefined
+                    row.profile.avatar
+                      ? `/internal/avatars/${row.id}?v=${encodeURIComponent(row.profile.avatar)}`
+                      : undefined
                   }
                   size={20}
                 />

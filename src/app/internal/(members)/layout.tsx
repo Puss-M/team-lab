@@ -1,7 +1,7 @@
 import { redirect } from "next/navigation";
 import Shell from "@/components/members/Shell";
 import { currentMember } from "@/lib/members/session";
-import { setupProgress, unreadCount } from "@/lib/members/store";
+import { avatarUrl, setupProgress, unreadCount } from "@/lib/members/store";
 
 /**
  * Chrome for everything under /internal.
@@ -26,9 +26,9 @@ export default async function MembersLayout({
         id: member.id,
         name: member.profile.name || member.name,
         role: member.role,
-        avatar: member.profile.avatar
-          ? `/internal/avatars/${member.id}`
-          : undefined,
+        // Must carry ?v=: the avatar route caches immutably, so a bare path
+        // would pin the old photo in the top bar for a year.
+        avatar: avatarUrl(member),
         setupDone: progress.done,
         setupTotal: progress.total,
       }}

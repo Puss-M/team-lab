@@ -117,7 +117,7 @@ export default function HandoverTools({
           </p>
         ) : (
           <ul className="mt-1">
-            {snapshots.slice(0, 8).map((snapshot) => (
+            {snapshots.map((snapshot) => (
               <li
                 key={snapshot.file}
                 className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-rule py-1.5"

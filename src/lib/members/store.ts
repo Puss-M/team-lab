@@ -789,22 +789,43 @@ export async function setRole(
 
 /** Permanently removes an account. Owned content is kept, attributed to 已离开. */
 export async function removeMember(memberId: string, actorId: string) {
-  await mutate<null>((db) => {
+  const avatarFile = await mutate<string | null>((db) => {
     const actor = db.members.find((item) => item.id === actorId);
     if (!actor || actor.role !== "admin") return { error: "只有管理员可以删除成员" };
     if (actorId === memberId) return { error: "不能删除自己" };
     const index = db.members.findIndex((item) => item.id === memberId);
     if (index < 0) return { error: "成员不存在" };
     const [gone] = db.members.splice(index, 1);
+
+    // Remove the account from every relation it appears in. Leaving the ids
+    // behind produced "已离开的成员" everywhere and kept counting a deleted
+    // person in attendee and helper totals.
     db.asks = db.asks.filter((ask) => ask.fromId !== memberId && ask.toId !== memberId);
+    db.notices = db.notices.filter((notice) => notice.memberId !== memberId);
+    for (const post of db.posts) {
+      post.likes = post.likes.filter((id) => id !== memberId);
+    }
+    for (const event of db.events) {
+      event.attendees = event.attendees.filter((id) => id !== memberId);
+    }
+    for (const project of db.projects) {
+      project.helpers = project.helpers.filter((id) => id !== memberId);
+    }
+
     audit(db, {
       actorId,
       action: "member.remove",
       target: memberId,
       detail: gone?.email,
     });
-    return { data: db, result: null };
+    return { data: db, result: gone?.profile.avatar ?? null };
   });
+
+  // The avatar is a file on disk, not a row, so it is removed after the JSON
+  // write succeeds; a failure here must not undo the account deletion.
+  if (avatarFile) {
+    await fs.rm(path.join(AVATAR_DIR, avatarFile), { force: true }).catch(() => {});
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -848,7 +869,7 @@ export async function saveAvatar(
 
 export async function readAvatar(
   memberId: string
-): Promise<{ bytes: Buffer; type: string } | null> {
+): Promise<{ bytes: Buffer; type: string; name: string } | null> {
   const member = await findMemberById(memberId);
   const name = member?.profile.avatar;
   if (!name) return null;
@@ -858,7 +879,8 @@ export async function readAvatar(
     "application/octet-stream";
   try {
     const bytes = await fs.readFile(path.join(AVATAR_DIR, name));
-    return { bytes, type };
+    // The filename doubles as the cache version token.
+    return { bytes, type, name };
   } catch {
     return null;
   }

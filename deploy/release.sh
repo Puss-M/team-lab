@@ -53,6 +53,17 @@ if [ -d data ]; then
   mkdir -p .deploy/data
   cp -r data/. .deploy/data/
 fi
+# The off-site backup timer runs scripts/offsite-backup.sh from the deployed
+# release, and the handover page links to docs/. Neither is in the standalone
+# bundle, so without this the timer fails with "No such file or directory".
+if [ -d scripts ]; then
+  mkdir -p .deploy/scripts
+  cp -r scripts/. .deploy/scripts/
+fi
+if [ -d docs ]; then
+  mkdir -p .deploy/docs
+  cp -r docs/. .deploy/docs/
+fi
 
 echo "==> upload to $HOST:$APP_DIR/releases/$STAMP"
 ssh -i "$KEY" "$HOST" "mkdir -p $APP_DIR/releases/$STAMP"
@@ -94,7 +105,7 @@ ssh -i "$KEY" "$HOST" "
     [ \"\$old\" = \"\$PREVIOUS\" ] && continue
     rm -rf -- \"\$old\"
   done
-  echo \"releases kept: \$(ls -1d */ 2>/dev/null | wc -l)\"
+  echo \"releases kept: \$(ls -1d $APP_DIR/releases/*/ 2>/dev/null | wc -l)\"
 "
 
 rm -rf .deploy

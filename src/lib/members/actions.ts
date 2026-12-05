@@ -14,6 +14,7 @@ import {
   dismissApplication,
   findInvite,
   findMemberByEmail,
+  findMemberById,
   inviteStatus,
   revokeInvite,
   updateProfile,
@@ -79,9 +80,20 @@ const fail = (error: string): FormState => ({ error });
 async function clientIp(): Promise<string> {
   const { headers } = await import("next/headers");
   const store = await headers();
+
+  // Prefer X-Real-IP: Caddy overwrites it with {remote_host}, so it cannot be
+  // forged. The left-most X-Forwarded-For entry is client-supplied and Caddy
+  // appends the real address on the right — trusting the left side let anyone
+  // bypass the IP bucket by sending a random X-Forwarded-For on every request.
+  const real = store.get("x-real-ip")?.trim();
+  if (real) return real;
+
   const forwarded = store.get("x-forwarded-for") ?? "";
-  const first = forwarded.split(",")[0]?.trim();
-  return first || store.get("x-real-ip") || "local";
+  const hops = forwarded
+    .split(",")
+    .map((hop) => hop.trim())
+    .filter(Boolean);
+  return hops.at(-1) ?? "local";
 }
 
 /* ------------------------------------------------------------------ */
@@ -365,8 +377,15 @@ export async function changePasswordAction(
   } catch (error) {
     return fail(error instanceof Error ? error.message : "修改失败");
   }
+
+  // changePassword bumps sessionVersion, which invalidates every existing
+  // cookie — including this browser's. Re-issue one from the fresh row so the
+  // person who just changed their password is not logged out by their own edit.
+  const updated = await findMemberById(member.id);
+  if (updated) await setSessionCookie(updated);
+
   resetAttempts(`password:${member.id}`);
-  return { ok: true, message: "密码已更新" };
+  return { ok: true, message: "密码已更新，其他设备上的登录已失效" };
 }
 
 /** Marks the guided setup finished without touching other fields. */
@@ -551,16 +570,21 @@ export async function askToExperienceAction(formData: FormData) {
   if (!member) return;
   const id = String(formData.get("id") ?? "");
   if (!id) return;
+  let draft: { title: string; body: string };
   try {
-    const draft = await askToExperienceDraft(id, member.id);
-    const params = new URLSearchParams({
-      draftTitle: draft.title.slice(0, 120),
-      draftBody: draft.body.slice(0, 4000),
-    });
-    redirect(`/internal/experiences?${params.toString()}`);
+    draft = await askToExperienceDraft(id, member.id);
   } catch {
+    // Nothing to draft yet (no replies). Stay put and refresh the thread.
     revalidatePath("/internal/asks");
+    return;
   }
+  const params = new URLSearchParams({
+    draftTitle: draft.title.slice(0, 120),
+    draftBody: draft.body.slice(0, 4000),
+  });
+  // redirect() must sit OUTSIDE the try: it works by throwing, so a catch
+  // block would swallow the navigation and the click would do nothing.
+  redirect(`/internal/experiences?${params.toString()}`);
 }
 
 export async function askReplyAction(
@@ -702,24 +726,32 @@ export async function createInviteAction(
  * effect, not an error message back in state, so it uses this instead of
  * wiring `useActionState` into every row.
  */
-export async function createInviteForApplicationAction(formData: FormData) {
+export async function createInviteForApplicationAction(
+  _prev: InviteState,
+  formData: FormData
+): Promise<InviteState> {
   const admin = await currentMember();
-  if (!admin || admin.role !== "admin") return;
+  if (!admin || admin.role !== "admin") return { error: "只有管理员可以生成邀请" };
   const applicationId = String(formData.get("applicationId") ?? "") || undefined;
   try {
-    await createInvite({
+    const invite = await createInvite({
       note: String(formData.get("note") ?? ""),
       seats: Number(formData.get("seats") ?? 1),
       days: Number(formData.get("days") ?? 14),
       actorId: admin.id,
       applicationId,
     });
-  } catch {
-    // The re-render shows the current list either way.
+    revalidatePath("/internal/applications");
+    revalidatePath("/internal/invites");
+    // Return the code so the row can show it: otherwise the admin has to go to
+    // /internal/invites and guess which of several new codes is the right one.
+    return { ok: true, code: invite.code };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : "生成失败" };
   }
-  revalidatePath("/internal/applications");
-  revalidatePath("/internal/invites");
 }
+
+export type InviteState = { ok?: boolean; error?: string; code?: string };
 
 export async function revokeInviteAction(formData: FormData) {
   let admin;

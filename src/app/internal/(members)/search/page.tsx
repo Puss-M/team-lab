@@ -3,6 +3,7 @@ import Link from "next/link";
 import { search } from "@/lib/members/store";
 import { getAllPosts } from "@/lib/mdx";
 import { currentMember } from "@/lib/members/session";
+import { tokenise, matchesAll } from "@/lib/members/search-tokens";
 
 export const metadata: Metadata = { title: "搜索" };
 
@@ -25,14 +26,20 @@ export default async function SearchPage({ searchParams }: Props) {
   const { q } = await searchParams;
   const query = (q ?? "").trim();
 
+  // Reuse the same tokenising as the store search, so "maryland 金工" behaves
+  // the same whether it matches a member or a document.
+  const terms = tokenise(query);
   const [hits, docs] = query
     ? await Promise.all([
         search(query),
         getAllPosts("internal").then((posts) =>
-          posts.filter(
-            (post) =>
-              post.title.toLowerCase().includes(query.toLowerCase()) ||
-              (post.description ?? "").toLowerCase().includes(query.toLowerCase())
+          posts.filter((post) =>
+            matchesAll(
+              [post.title, post.description, ...(post.tags ?? [])]
+                .filter(Boolean)
+                .join(" "),
+              terms
+            )
           )
         ),
       ])

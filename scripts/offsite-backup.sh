@@ -55,14 +55,32 @@ cp "$DATA_DIR/members.json" "$DEST/"
 echo "offsite-backup: 上传到 $BACKUP_TARGET"
 rsync -az --protect-args "$DEST" "$BACKUP_TARGET/"
 
-# Prune remotely. Kept simple and best-effort: a failed prune must not make the
-# backup itself look failed.
-if [ -n "${BACKUP_KEEP_DAYS:-}" ]; then
-  REMOTE_DIR="${BACKUP_TARGET#*:}"
+# A target is either `host:/path` or a local mount point. Decide once, up front,
+# so the prune step never calls ssh on a local path.
+if [[ "$BACKUP_TARGET" == *:* ]]; then
+  IS_REMOTE=1
   HOSTONLY="${BACKUP_TARGET%%:*}"
-  ssh "$HOSTONLY" \
-    "find '$REMOTE_DIR' -maxdepth 1 -name 'swift-*' -type d -mtime +${BACKUP_KEEP_DAYS} -exec rm -rf {} +" \
-    || echo "offsite-backup: 远端清理失败（忽略）" >&2
+  TARGET_DIR="${BACKUP_TARGET#*:}"
+else
+  IS_REMOTE=0
+  HOSTONLY=""
+  TARGET_DIR="$BACKUP_TARGET"
+fi
+
+echo "offsite-backup: 上传到 $BACKUP_TARGET"
+rsync -az --protect-args "$DEST" "$BACKUP_TARGET/"
+
+# Prune old copies. Best-effort on both branches: a failed prune must not make
+# the backup itself look failed.
+if [ -n "${BACKUP_KEEP_DAYS:-}" ]; then
+  if [ "$IS_REMOTE" = "1" ]; then
+    ssh "$HOSTONLY" \
+      "find '$TARGET_DIR' -maxdepth 1 -name 'swift-*' -type d -mtime +${BACKUP_KEEP_DAYS} -exec rm -rf {} +" \
+      || echo "offsite-backup: 远端清理失败（忽略）" >&2
+  else
+    find "$TARGET_DIR" -maxdepth 1 -name 'swift-*' -type d -mtime +"${BACKUP_KEEP_DAYS}" -exec rm -rf {} + 2>/dev/null \
+      || echo "offsite-backup: 本地清理失败（忽略）" >&2
+  fi
 fi
 
 echo "offsite-backup: 完成 $STAMP"

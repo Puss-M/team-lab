@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Avatar from "./Avatar";
 import { signOutAction } from "@/lib/members/actions";
 
@@ -132,14 +132,38 @@ export default function Shell({
 }) {
   const pathname = usePathname() || "/internal";
   const [open, setOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [closedFor, setClosedFor] = useState<string | null>(null);
+  const moreRef = useRef<HTMLDivElement | null>(null);
   const needsSetup = member.setupDone < member.setupTotal;
 
   // Close the mobile sheet whenever navigation happens.
   if (closedFor !== pathname) {
     setClosedFor(pathname);
     if (open) setOpen(false);
+    // A native <details> stays open across a client-side navigation, which left
+    // the menu floating over the page you had just navigated to.
+    if (moreOpen) setMoreOpen(false);
   }
+
+  // Dismiss the desktop menu on Escape or a click outside it.
+  useEffect(() => {
+    if (!moreOpen) return;
+    function onDown(event: MouseEvent) {
+      if (moreRef.current && !moreRef.current.contains(event.target as Node)) {
+        setMoreOpen(false);
+      }
+    }
+    function onKey(event: KeyboardEvent) {
+      if (event.key === "Escape") setMoreOpen(false);
+    }
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [moreOpen]);
 
   // `/` jumps to search, like every other tool. Ignored while typing.
   useEffect(() => {
@@ -189,9 +213,17 @@ export default function Shell({
                 {item.cn}
               </Link>
             ))}
-            <details className="wb-more">
-              <summary>更多</summary>
-              <div className="wb-more-panel">
+            <div className="wb-nav-more" ref={moreRef}>
+              <button
+                type="button"
+                onClick={() => setMoreOpen((value) => !value)}
+                aria-expanded={moreOpen}
+                className="wb-nav-more-trigger"
+              >
+                更多
+              </button>
+              {moreOpen ? (
+              <div className="wb-nav-more-panel">
                 {moreNav.map((item) => (
                   <Link key={item.href} href={item.href}>
                     {item.cn}
@@ -199,7 +231,7 @@ export default function Shell({
                 ))}
                 {member.role === "admin" ? (
                   <>
-                    <p className="wb-more-title">管理</p>
+                    <p className="wb-nav-more-title">管理</p>
                     {adminNav.map((item) => (
                       <Link key={item.href} href={item.href}>
                         {item.cn}
@@ -207,13 +239,14 @@ export default function Shell({
                     ))}
                   </>
                 ) : null}
-                <p className="wb-more-title">账号</p>
+                <p className="wb-nav-more-title">账号</p>
                 <Link href="/internal/settings">账号安全</Link>
                 <form action={signOutAction}>
                   <button type="submit">退出登录</button>
                 </form>
               </div>
-            </details>
+              ) : null}
+            </div>
           </nav>
 
           <div className="wb-bar-actions">
@@ -260,6 +293,19 @@ export default function Shell({
 
         {open ? (
           <div id="wb-sheet" className="wb-sheet">
+            <form action="/internal/search" role="search" className="mb-3">
+              <label htmlFor="wb-sheet-q" className="sr-only">
+                搜索
+              </label>
+              <input
+                id="wb-sheet-q"
+                name="q"
+                type="search"
+                placeholder="搜索人、动态、经验、项目…"
+                autoComplete="off"
+                className="wb-input"
+              />
+            </form>
             {groups.map((group) => (
               <div key={group.cn} className="wb-sheet-group">
                 <p className="wb-sheet-title">{group.cn}</p>

@@ -67,6 +67,9 @@ type Options<T> = {
   snapshots?: number;
 };
 
+/** How many per-day snapshots to keep beyond the newest few. */
+const DAILY_SNAPSHOT_LIMIT = 60;
+
 function stamp(): string {
   return new Date().toISOString().replace(/[:.]/g, "-");
 }
@@ -161,7 +164,13 @@ export function jsonStore<T>(options: Options<T>): JsonStore<T> {
         const day = entry.slice(options.name.length + 1, options.name.length + 11);
         byDay.set(day, entry);
       }
-      const keep = new Set<string>([...newest, ...byDay.values()]);
+      // Cap the daily tier so a multi-year deployment does not accumulate one
+      // file per day forever.
+      const dailyKeep = [...byDay.entries()]
+        .sort(([a], [b]) => b.localeCompare(a))
+        .slice(0, DAILY_SNAPSHOT_LIMIT)
+        .map(([, entry]) => entry);
+      const keep = new Set<string>([...newest, ...dailyKeep]);
       const excess = entries.filter((entry) => !keep.has(entry));
 
       await Promise.all(

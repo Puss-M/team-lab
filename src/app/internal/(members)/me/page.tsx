@@ -3,7 +3,7 @@ import Link from "next/link";
 import Avatar from "@/components/members/Avatar";
 import ProfileEditor from "@/components/members/ProfileEditor";
 import { currentMember } from "@/lib/members/session";
-import { setupProgress } from "@/lib/members/store";
+import { avatarUrl, setupProgress } from "@/lib/members/store";
 
 export const metadata: Metadata = { title: "我的档案" };
 
@@ -30,7 +30,7 @@ export default async function MyProfilePage({ searchParams }: Props) {
         <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2">
           <Avatar
             name={name}
-            src={member.profile.avatar ? `/internal/avatars/${member.id}?v=${encodeURIComponent(member.profile.avatar)}` : undefined}
+            src={avatarUrl(member)}
             size={40}
           />
           <Link href={`/internal/members/${member.id}`} className="link-red text-[12.5px]">
@@ -64,9 +64,7 @@ export default async function MyProfilePage({ searchParams }: Props) {
           id: member.id,
           email: member.email,
           name,
-          avatar: member.profile.avatar
-            ? `/internal/avatars/${member.id}`
-            : undefined,
+          avatar: avatarUrl(member),
           profile: member.profile,
         }}
       />
