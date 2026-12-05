@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { Archivo, IBM_Plex_Mono, Newsreader } from "next/font/google";
+import { Archivo, IBM_Plex_Mono, Newsreader, Noto_Serif_SC } from "next/font/google";
 import "./globals.css";
 
 const newsreader = Newsreader({
@@ -7,6 +7,13 @@ const newsreader = Newsreader({
   style: ["normal", "italic"],
   variable: "--font-newsreader",
   display: "swap",
+});
+
+const notoSerifSC = Noto_Serif_SC({
+  weight: ["500", "600"],
+  variable: "--font-noto-serif-sc",
+  display: "swap",
+  preload: false,
 });
 
 const archivo = Archivo({
@@ -52,7 +59,7 @@ export default function RootLayout({
   return (
     <html
       lang="zh-CN"
-      className={`${newsreader.variable} ${archivo.variable} ${plexMono.variable}`}
+      className={`${newsreader.variable} ${notoSerifSC.variable} ${archivo.variable} ${plexMono.variable}`}
     >
       <body className="antialiased">
         <a

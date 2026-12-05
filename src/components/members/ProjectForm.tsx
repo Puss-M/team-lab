@@ -10,9 +10,9 @@ export default function ProjectForm() {
 
   return (
     <form action={formAction} className="border-t border-ink pt-5">
-      <p className="label">开一个项目</p>
+      <p className="wb-eyebrow">开一个项目</p>
 
-      <div className="field mt-4">
+      <div className="wb-field mt-4">
         <label htmlFor="proj-title">名称</label>
         <input
           id="proj-title"
@@ -23,7 +23,7 @@ export default function ProjectForm() {
         />
       </div>
 
-      <div className="field mt-4">
+      <div className="wb-field mt-4">
         <label htmlFor="proj-status">状态</label>
         <select id="proj-status" name="status" defaultValue="building">
           <option value="idea">想法</option>
@@ -33,7 +33,7 @@ export default function ProjectForm() {
         </select>
       </div>
 
-      <div className="field mt-4">
+      <div className="wb-field mt-4">
         <label htmlFor="proj-summary">一句话说明</label>
         <textarea
           id="proj-summary"
@@ -46,7 +46,7 @@ export default function ProjectForm() {
       </div>
 
       <div className="mt-5 flex items-center gap-3">
-        <button type="submit" disabled={pending} className="btn btn-solid btn-sm">
+        <button type="submit" disabled={pending} className="wb-btn wb-btn-solid wb-btn-sm">
           {pending ? "创建中…" : "创建"}
         </button>
         {state.error ? (

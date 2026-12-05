@@ -82,17 +82,24 @@ const zone =
 
 const annotations = crossovers.slice(0, 2).map((crossing, order) => {
   const cx = x(crossing.index);
-  const cy =
+  // Both series share this value at a crossing, so one mapping is enough.
+  const crossingPrice =
     ((fast[crossing.index] as number) + (slow[crossing.index] as number)) / 2;
+  // The elbow and label are offsets in PIXELS from the crossing point. v0 added
+  // them straight to the raw price (~114), which put the callouts roughly 175px
+  // above the lines they annotate — the labels floated off the chart. Map the
+  // price to pixels first, then offset.
+  const cy = y(crossingPrice);
   const isDeath = crossing.direction === "death";
   return {
     cx,
+    cy,
     label: isDeath ? "死叉" : "金叉",
     anchor: isDeath ? "end" : "start",
     labelX: isDeath ? cx - 34 : cx + 40,
-    labelY: cy + 42,
+    labelY: cy - 26,
     elbowX: isDeath ? cx - 12 : cx + 14,
-    elbowY: cy + 30,
+    elbowY: cy - 14,
     order,
   };
 });
@@ -322,7 +329,7 @@ export default function MaFigure() {
             style={{ animationDelay: "1.25s" }}
           >
             <polyline
-              points={`${annotation.cx},${annotation.elbowY - 12} ${annotation.elbowX},${annotation.elbowY} ${annotation.labelX},${annotation.labelY - 3}`}
+              points={`${annotation.cx},${annotation.cy} ${annotation.elbowX},${annotation.elbowY} ${annotation.labelX},${annotation.labelY + 3}`}
               fill="none"
               stroke="var(--ink-3)"
               strokeWidth="0.7"

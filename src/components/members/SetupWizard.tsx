@@ -385,7 +385,7 @@ export default function SetupWizard({
           </div>
 
           <div className="border-t border-rule pt-5">
-            <p className="label">提交前的预览</p>
+            <p className="wb-eyebrow">提交前的预览</p>
             <dl className="mt-3 space-y-2">
               {[
                 ["显示名", draft.name],

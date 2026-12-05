@@ -40,7 +40,7 @@ export default function Composer({ compact = false }: { compact?: boolean }) {
 
   return (
     <form ref={formRef} action={formAction} className="border-t border-ink pt-5">
-      <label htmlFor="body" className="label">
+      <label htmlFor="body" className="wb-eyebrow">
         {compact ? "写一条" : "发一条新鲜事"}
       </label>
       <textarea
@@ -97,7 +97,7 @@ export default function Composer({ compact = false }: { compact?: boolean }) {
           <button
             type="submit"
             disabled={pending || body.trim().length === 0}
-            className="btn btn-solid btn-sm disabled:cursor-not-allowed disabled:opacity-40"
+            className="wb-btn wb-btn-solid wb-btn-sm disabled:cursor-not-allowed disabled:opacity-40"
           >
             {pending ? "发布中…" : "发布"}
           </button>

@@ -163,7 +163,7 @@ export default function MapView({
         grouped.map(([place, rows]) => (
           <section key={place} className="mt-5">
             <h2 className="flex items-baseline justify-between border-b border-rule pb-1.5">
-              <span className="font-mono text-[10px] tracking-[0.03em] text-red">
+              <span className="font-mono text-[11px] tracking-[0.05em] text-ink">
                 {place}
               </span>
               <span className="wb-quiet">{rows.length} 人</span>

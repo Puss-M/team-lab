@@ -102,19 +102,37 @@ export default async function YearbookPage({ searchParams }: Props) {
 
       <section className="wb-section">
         <h2 className="wb-section-title">全年的动静</h2>
-        <div className="mt-3 flex items-end gap-1.5" aria-hidden="true">
+        <div className="mt-3 flex items-end gap-1.5">
           {months.map((month) => {
             const total = month.posts + month.experiences + month.events;
+            const posts = (month.posts / peak) * 68;
+            const learned = (month.experiences / peak) * 68;
+            const events = (month.events / peak) * 68;
             return (
               <div key={month.key} className="flex-1">
                 <div
-                  style={{
-                    height: `${Math.max(2, (total / peak) * 68)}px`,
-                    background: total === 0 ? "var(--rule)" : "var(--ink)",
-                  }}
-                />
-                <p className="mt-1 text-center font-mono text-[8.5px] text-ink-3">
+                  className="flex w-full flex-col justify-end"
+                  style={{ height: 68 }}
+                  title={`${month.key}：${month.posts} 条动态 · ${month.experiences} 篇经验 · ${month.events} 场活动`}
+                >
+                  {events > 0 ? (
+                    <div style={{ height: events, background: "var(--rule-strong)" }} />
+                  ) : null}
+                  {learned > 0 ? (
+                    <div style={{ height: learned, background: "var(--red)" }} />
+                  ) : null}
+                  {posts > 0 ? (
+                    <div style={{ height: posts, background: "var(--ink)" }} />
+                  ) : null}
+                  {total === 0 ? (
+                    <div style={{ height: 2, background: "var(--rule)" }} />
+                  ) : null}
+                </div>
+                <p className="mt-1 text-center font-mono text-[10px] text-ink-3">
                   {month.key.slice(5)}
+                </p>
+                <p className="text-center font-mono text-[10px] text-ink-2">
+                  {total > 0 ? total : "—"}
                 </p>
               </div>
             );

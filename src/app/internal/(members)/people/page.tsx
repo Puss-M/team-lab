@@ -106,7 +106,7 @@ export default async function PeoplePage() {
               <span className="w-[86px] shrink-0 font-mono text-[9px] text-ink-3">
                 {stamp(entry.at)}
               </span>
-              <span className="font-mono text-[10px] text-red">{entry.action}</span>
+              <span className="font-mono text-[10.5px] text-ink">{entry.action}</span>
               {entry.detail ? (
                 <span className="min-w-0 truncate text-[11px] text-ink-3">
                   {entry.detail}

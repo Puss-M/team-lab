@@ -92,7 +92,7 @@ export default function InviteManager({ invites }: { invites: InviteView[] }) {
         </h2>
 
         <form action={formAction} className="mt-5 space-y-6">
-          <div className="field">
+          <div className="wb-field">
             <label htmlFor="note">备注</label>
             <input
               id="note"
@@ -103,7 +103,7 @@ export default function InviteManager({ invites }: { invites: InviteView[] }) {
           </div>
 
           <div className="grid gap-6 sm:grid-cols-2">
-            <div className="field">
+            <div className="wb-field">
               <label htmlFor="seats">名额</label>
               <input
                 id="seats"
@@ -115,7 +115,7 @@ export default function InviteManager({ invites }: { invites: InviteView[] }) {
                 required
               />
             </div>
-            <div className="field">
+            <div className="wb-field">
               <label htmlFor="days">有效天数</label>
               <input
                 id="days"
@@ -129,7 +129,7 @@ export default function InviteManager({ invites }: { invites: InviteView[] }) {
             </div>
           </div>
 
-          <button type="submit" disabled={pending} className="btn btn-solid">
+          <button type="submit" disabled={pending} className="wb-btn wb-btn-solid">
             {pending ? "生成中…" : "生成邀请"}
           </button>
 
@@ -152,7 +152,7 @@ export default function InviteManager({ invites }: { invites: InviteView[] }) {
       <section className="lg:col-span-7">
         <div className="flex items-baseline justify-between border-b border-rule pb-2.5">
           <h2 className="font-mono text-[10.5px] tracking-[0.02em] text-red">已有邀请</h2>
-          <span className="label">{sorted.length} 个</span>
+          <span className="wb-eyebrow">{sorted.length} 个</span>
         </div>
 
         {sorted.length === 0 ? (
@@ -193,7 +193,7 @@ export default function InviteManager({ invites }: { invites: InviteView[] }) {
                     <button
                       type="button"
                       onClick={() => setRevealed(open ? null : invite.code)}
-                      className="label transition-colors hover:text-red"
+                      className="wb-eyebrow transition-colors hover:text-red"
                       aria-expanded={open}
                     >
                       {open ? "收起二维码" : "二维码与链接"}
@@ -201,7 +201,7 @@ export default function InviteManager({ invites }: { invites: InviteView[] }) {
                     <button
                       type="button"
                       onClick={() => copyLink(invite.code)}
-                      className="label transition-colors hover:text-red"
+                      className="wb-eyebrow transition-colors hover:text-red"
                     >
                       {copied === invite.code ? "已复制" : "复制链接"}
                     </button>
@@ -210,7 +210,7 @@ export default function InviteManager({ invites }: { invites: InviteView[] }) {
                         <input type="hidden" name="code" value={invite.code} />
                         <button
                           type="submit"
-                          className="label transition-colors hover:text-red"
+                          className="wb-eyebrow transition-colors hover:text-red"
                         >
                           撤销
                         </button>

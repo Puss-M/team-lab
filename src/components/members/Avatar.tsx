@@ -33,7 +33,7 @@ export default function Avatar({
         width={size}
         height={size}
         loading="lazy"
-        className={`shrink-0 rounded-full object-cover ${className}`}
+        className={`shrink-0 rounded-full object-cover ring-1 ring-ink/10 ${className}`}
         style={{ width: size, height: size }}
       />
     );
@@ -41,7 +41,7 @@ export default function Avatar({
   return (
     <span
       aria-hidden="true"
-      className={`inline-flex shrink-0 select-none items-center justify-center rounded-full font-display ${className}`}
+      className={`inline-flex shrink-0 select-none items-center justify-center rounded-full font-display ring-1 ring-ink/5 ${className}`}
       style={{
         width: size,
         height: size,

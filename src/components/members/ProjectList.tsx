@@ -47,7 +47,7 @@ export default function ProjectList({
               >
                 {statusLabel(project.status)}
               </span>
-              <span className="label">发起 {project.owner}</span>
+              <span className="wb-eyebrow">发起 {project.owner}</span>
             </div>
 
             {project.summary ? (
@@ -102,7 +102,7 @@ export default function ProjectList({
                   </button>
                 </form>
               )}
-              <span className="label">
+              <span className="wb-eyebrow">
                 {project.helpers.length} 人一起做
               </span>
             </div>

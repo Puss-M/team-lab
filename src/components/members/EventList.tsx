@@ -37,7 +37,7 @@ export default function EventList({
               <h3 className="text-[14.5px] font-medium leading-snug text-ink">
                 {event.title}
               </h3>
-              <time className="font-mono text-[10px] text-red" dateTime={event.startsAt}>
+              <time className="font-mono text-[11px] text-ink-2" dateTime={event.startsAt}>
                 {formatEventTime(event.startsAt)}
               </time>
             </div>

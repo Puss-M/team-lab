@@ -22,20 +22,23 @@ export default function Hero() {
               也写研究<span className="text-red">。</span>
             </h1>
 
+            {/* v0 stacked a three-line English abstract on top of a Chinese
+                paragraph saying the same thing, which pushed the headline and
+                the CTA apart. One short lockup line in English, then the
+                substance in Chinese — the language most readers use here. */}
             <p
-              className="animate-rise mt-7 max-w-[450px] font-display text-[19px] italic leading-[1.55] text-ink-2 md:text-[21px]"
+              className="animate-rise mt-7 max-w-[470px] text-[15px] leading-[1.95] text-ink-2"
               style={{ animationDelay: "140ms" }}
-            >
-              Swift Coding Club is the AI and quant trading community at SWUFE.
-              We build systems, backtest ideas, and publish what we learn.
-            </p>
-
-            <p
-              className="animate-rise mt-4 max-w-[470px] text-[15px] leading-[1.95] text-ink-2"
-              style={{ animationDelay: "190ms" }}
             >
               从因子挖掘到 LLM
               智能体，我们把课堂外的想法做成能运行的东西；再把踩过的坑、读过的论文，写成社团自己的研究通讯。
+            </p>
+
+            <p
+              className="animate-rise mt-3 max-w-[450px] font-display text-[16px] italic leading-[1.6] text-ink-3 md:text-[17px]"
+              style={{ animationDelay: "180ms" }}
+            >
+              The AI &amp; quant trading community at SWUFE.
             </p>
 
             <div

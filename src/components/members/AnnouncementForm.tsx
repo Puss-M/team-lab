@@ -10,9 +10,9 @@ export default function AnnouncementForm() {
 
   return (
     <form action={formAction} className="border-t border-ink pt-5">
-      <p className="label">发布公告（管理员）</p>
+      <p className="wb-eyebrow">发布公告（管理员）</p>
 
-      <div className="field mt-3">
+      <div className="wb-field mt-3">
         <label htmlFor="title" className="sr-only">
           标题
         </label>
@@ -25,7 +25,7 @@ export default function AnnouncementForm() {
         />
       </div>
 
-      <div className="field mt-3">
+      <div className="wb-field mt-3">
         <label htmlFor="body" className="sr-only">
           内容
         </label>
@@ -41,7 +41,7 @@ export default function AnnouncementForm() {
       </div>
 
       <div className="mt-4 flex items-center gap-3">
-        <button type="submit" disabled={pending} className="btn btn-solid btn-sm">
+        <button type="submit" disabled={pending} className="wb-btn wb-btn-solid wb-btn-sm">
           {pending ? "发布中…" : "发布公告"}
         </button>
         {state.error ? (

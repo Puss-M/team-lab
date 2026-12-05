@@ -96,7 +96,7 @@ export default function DirectoryList({ rows }: { rows: PublicProfile[] }) {
 
       {allHelp.length > 0 ? (
         <div className="mt-3">
-          <p className="font-mono text-[9.5px] tracking-[0.04em] text-ink-3">
+          <p className="font-mono text-[11px] tracking-[0.04em] text-ink-3">
             需要帮助？按「能帮什么」筛
           </p>
           <div className="mt-1.5 flex flex-wrap gap-1.5">
@@ -127,7 +127,7 @@ export default function DirectoryList({ rows }: { rows: PublicProfile[] }) {
 
       <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5">
         <div className="flex flex-wrap items-baseline gap-2">
-          <span className="font-mono text-[9.5px] text-ink-3">届别</span>
+          <span className="font-mono text-[11px] text-ink-3">届别</span>
           {cohorts(rows)
             .slice(0, 8)
             .map((year) => (
@@ -146,7 +146,7 @@ export default function DirectoryList({ rows }: { rows: PublicProfile[] }) {
         </div>
         {cities(rows).length > 2 ? (
           <div className="flex flex-wrap items-baseline gap-2">
-            <span className="font-mono text-[9.5px] text-ink-3">城市</span>
+            <span className="font-mono text-[11px] text-ink-3">城市</span>
             {cities(rows)
               .slice(0, 8)
               .map((city) => (

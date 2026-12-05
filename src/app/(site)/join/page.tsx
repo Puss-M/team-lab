@@ -63,9 +63,12 @@ export default function JoinPage() {
             ))}
           </ol>
 
+          {/* The form on the right is the primary action. This CTA used to be
+              a second solid black button competing with it; demoted to a line
+              button so the screen has one clear主 action. */}
           <div className="mt-9 flex flex-wrap items-baseline gap-x-6 gap-y-3">
-            <a href={`mailto:${site.email}`} className="btn btn-solid btn-sm">
-              写信要邀请
+            <a href={`mailto:${site.email}`} className="btn btn-line btn-sm">
+              或者直接写信
             </a>
             <Link href="/internal/signin" className="link-quiet text-[13px]">
               已经有账号？登录
@@ -80,7 +83,7 @@ export default function JoinPage() {
               <span className="label">Say hello</span>
             </div>
             <p className="label mt-2">
-              这封信会发到 {site.email}，不会公开。
+              提交后直接进管理员的收件箱，不会公开。
             </p>
             <JoinForm />
           </div>

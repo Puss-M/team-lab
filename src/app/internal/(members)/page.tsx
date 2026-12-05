@@ -271,27 +271,63 @@ export default async function WorkbenchPage() {
             年鉴 →
           </Link>
         </div>
-        <div className="mt-3 flex items-end gap-2" aria-hidden="true">
+        {/* Two tones: ink for conversation, red for written-down knowledge. A
+            single black bar said "something happened" without saying what. */}
+        <div className="mt-3 flex items-end gap-2">
           {months.map((month) => {
             const total = month.posts + month.experiences;
+            const askHeight = Math.max(0, (month.posts / peak) * 56);
+            const learntHeight = Math.max(0, (month.experiences / peak) * 56);
             return (
               <div key={month.key} className="flex-1">
                 <div
-                  className="bg-ink"
-                  style={{
-                    height: `${Math.max(2, (total / peak) * 56)}px`,
-                    background: total === 0 ? "var(--rule)" : "var(--ink)",
-                  }}
-                />
-                <p className="mt-1.5 font-mono text-[9px] text-ink-3">
+                  className="flex w-full flex-col justify-end"
+                  style={{ height: 56 }}
+                  title={`${month.key}：${month.posts} 条动态 · ${month.experiences} 篇经验 · ${month.events} 场活动`}
+                >
+                  {learntHeight > 0 ? (
+                    <div
+                      style={{ height: learntHeight, background: "var(--red)" }}
+                    />
+                  ) : null}
+                  {askHeight > 0 ? (
+                    <div
+                      style={{ height: askHeight, background: "var(--ink)" }}
+                    />
+                  ) : null}
+                  {total === 0 ? (
+                    <div style={{ height: 2, background: "var(--rule)" }} />
+                  ) : null}
+                </div>
+                <p className="mt-1.5 text-center font-mono text-[10px] text-ink-3">
                   {month.key.slice(5)}
                 </p>
+                {total > 0 ? (
+                  <p className="text-center font-mono text-[10px] text-ink-2">
+                    {total}
+                  </p>
+                ) : (
+                  <p className="text-center font-mono text-[10px] text-ink-3">—</p>
+                )}
               </div>
             );
           })}
         </div>
-        <p className="wb-hint mt-2">
-          柱高是当月的动态加经验帖数量，用来看实验室还活着没有。
+        <p className="wb-hint mt-2 flex items-center gap-4">
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              aria-hidden="true"
+              style={{ width: 8, height: 8, background: "var(--ink)", display: "inline-block" }}
+            />
+            动态
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span
+              aria-hidden="true"
+              style={{ width: 8, height: 8, background: "var(--red)", display: "inline-block" }}
+            />
+            经验帖
+          </span>
         </p>
       </section>
     </div>

@@ -19,9 +19,9 @@ export default function ResourceForm() {
 
   return (
     <form action={formAction} className="border-t border-ink pt-5">
-      <p className="label">添加资源</p>
+      <p className="wb-eyebrow">添加资源</p>
 
-      <div className="field mt-4">
+      <div className="wb-field mt-4">
         <label htmlFor="res-title">名称</label>
         <input
           id="res-title"
@@ -32,7 +32,7 @@ export default function ResourceForm() {
         />
       </div>
 
-      <div className="field mt-4">
+      <div className="wb-field mt-4">
         <label htmlFor="res-url">链接</label>
         <input
           id="res-url"
@@ -44,7 +44,7 @@ export default function ResourceForm() {
         />
       </div>
 
-      <div className="field mt-4">
+      <div className="wb-field mt-4">
         <label htmlFor="res-kind">类型</label>
         <select id="res-kind" name="kind" defaultValue="server">
           {kinds.map((kind) => (
@@ -55,7 +55,7 @@ export default function ResourceForm() {
         </select>
       </div>
 
-      <div className="field mt-4">
+      <div className="wb-field mt-4">
         <label htmlFor="res-note">备注</label>
         <input
           id="res-note"
@@ -66,7 +66,7 @@ export default function ResourceForm() {
       </div>
 
       <div className="mt-5 flex items-center gap-3">
-        <button type="submit" disabled={pending} className="btn btn-solid btn-sm">
+        <button type="submit" disabled={pending} className="wb-btn wb-btn-solid wb-btn-sm">
           {pending ? "添加中…" : "添加"}
         </button>
         {state.error ? (
