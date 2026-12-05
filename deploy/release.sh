@@ -8,6 +8,14 @@ set -euo pipefail
 : "${HOST:?set HOST=user@your-server before running}"
 KEY="${KEY:-$HOME/.ssh/id_ed25519}"
 APP_DIR="${APP_DIR:-/srv/swift}"
+# OpenSSH on Windows builds the home path in the console codepage, so a non-ASCII
+# username makes it look for known_hosts somewhere that does not exist — the
+# connect then dies with "Host key verification failed" despite a valid key.
+# Passing the path explicitly sidesteps the encoding bug entirely.
+SSH_OPTS=(-o BatchMode=yes)
+if [ -n "${KNOWN_HOSTS:-}" ]; then
+  SSH_OPTS+=(-o "UserKnownHostsFile=$KNOWN_HOSTS")
+fi
 SERVICE="${SERVICE:-swift}"
 HEALTH_PORT="${HEALTH_PORT:-3010}"
 STAMP="$(date +%Y%m%d-%H%M%S)"
@@ -66,11 +74,11 @@ if [ -d docs ]; then
 fi
 
 echo "==> upload to $HOST:$APP_DIR/releases/$STAMP"
-ssh -i "$KEY" "$HOST" "mkdir -p $APP_DIR/releases/$STAMP"
-tar -C .deploy -czf - . | ssh -i "$KEY" "$HOST" "tar -C $APP_DIR/releases/$STAMP -xzf -"
+ssh -i "$KEY" "${SSH_OPTS[@]}" "$HOST" "mkdir -p $APP_DIR/releases/$STAMP"
+tar -C .deploy -czf - . | ssh -i "$KEY" "${SSH_OPTS[@]}" "$HOST" "tar -C $APP_DIR/releases/$STAMP -xzf -"
 
 echo "==> activate"
-ssh -i "$KEY" "$HOST" "
+ssh -i "$KEY" "${SSH_OPTS[@]}" "$HOST" "
   set -e
   mkdir -p $APP_DIR/var
   chown -R swift:swift $APP_DIR/var

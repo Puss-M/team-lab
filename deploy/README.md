@@ -39,6 +39,10 @@ systemctl reload caddy
 
 ```bash
 HOST=user@server ./deploy/release.sh
+
+# Windows + 中文用户名时，OpenSSH 会用错代码页拼 known_hosts 路径，
+# 报 "Host key verification failed"（密钥其实是好的）。显式传路径即可：
+KNOWN_HOSTS="$HOME/.ssh/known_hosts" HOST=user@server ./deploy/release.sh
 ```
 
 脚本会依次执行类型检查和测试，构建，上传，切软链，重启，然后**用
@@ -61,7 +65,12 @@ echo 'BACKUP_TARGET=user@host:/path' >> /srv/swift/.env
 
 ## DNS
 
-`team.gofintech.cn` 一条 A 记录指向服务器公网 IP。
+`team.gofintech.cn` 一条 **A 记录**指向服务器公网 IP（`103.240.199.16`），代理状态
+**关闭（灰云）**。
+
+> 历史：这条记录原本是 `CNAME → team-lab.pages.dev` 且开着橙云，站点实际跑在
+> Cloudflare Pages 上，源站从未被访问过。2026-12-05 改为 A 记录 + 灰云后，
+> Caddy 才签出证书。如果将来又要挂回 Pages，改回 CNAME 即可。
 
 **必须是灰云（DNS only）。** Caddy 用 HTTP-01 签 Let's Encrypt 证书，
 橙色云（代理开启）会让验证失败；反复重试还会触发 Let's Encrypt 限流。
