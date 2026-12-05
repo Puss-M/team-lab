@@ -1,7 +1,5 @@
 import type { Metadata } from "next";
 import { Archivo, IBM_Plex_Mono, Newsreader } from "next/font/google";
-import Navbar from "@/components/layout/Navbar";
-import Footer from "@/components/layout/Footer";
 import "./globals.css";
 
 const newsreader = Newsreader({
@@ -34,14 +32,18 @@ export const metadata: Metadata = {
     "西南财经大学 AI 与量化交易社区。我们写代码，也写研究：因子挖掘、回测系统、LLM 工作流，以及把过程写下来的日志。",
   openGraph: {
     title: "Swift Coding Club · 研究通讯",
-    description:
-      "西南财经大学 AI 与量化交易社区。写代码，也写研究。",
+    description: "西南财经大学 AI 与量化交易社区。写代码，也写研究。",
     type: "website",
     locale: "zh_CN",
     siteName: "Swift Coding Club",
   },
 };
 
+/**
+ * Root layout: fonts, colours, and the skip link. Deliberately holds no
+ * navigation — the public site and the internal workbench each bring their own
+ * chrome from their route group's layout.
+ */
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -59,9 +61,7 @@ export default function RootLayout({
         >
           跳到正文
         </a>
-        <Navbar />
-        <main id="main">{children}</main>
-        <Footer />
+        {children}
       </body>
     </html>
   );

@@ -1,20 +1,28 @@
 import "server-only";
 
 /**
- * Storage layer for members and invitations.
+ * Storage layer for everything the club owns.
  *
  * Everything the app needs goes through this module so the JSON-file backend
- * below can be swapped for Supabase, D1 or Postgres without touching routes.
- * Reads are memoised per request; writes are serialised through a single
- * promise chain plus an atomic rename so two concurrent invite redemptions
- * cannot both succeed.
+ * below can be swapped for SQLite or Postgres without touching routes. The
+ * durability rules (corrupt-file refusal, snapshots, atomic rename) live in
+ * ./db; this file owns the schema and the domain rules.
  */
 
-import fs from "node:fs/promises";
-import path from "node:path";
 import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import { isTopic } from "./topics";
+import fs from "node:fs/promises";
+import path from "node:path";
+import { jsonStore, dataPath } from "./db";
+import { normaliseCountry } from "./places";
+import {
+  inviteStatus as inviteStatusPure,
+  setupProgress as setupProgressPure,
+  yearOf,
+  type InviteStatus,
+  type SetupProgress,
+  type Whereabouts,
+} from "./pure";
 
 const scrypt = promisify(scryptCallback) as (
   password: string,
@@ -22,24 +30,28 @@ const scrypt = promisify(scryptCallback) as (
   keylen: number
 ) => Promise<Buffer>;
 
-// DATA_DIR is absolute in production (/srv/swift/var) and ./var locally.
-const DATA_DIR = process.env.DATA_DIR
-  ? path.resolve(process.env.DATA_DIR)
-  : path.join(process.cwd(), "var");
-const DB_FILE = path.join(DATA_DIR, "members.json");
+/* ------------------------------------------------------------------ */
+/* Schema                                                              */
+/* ------------------------------------------------------------------ */
 
-export type Member = {
-  id: string;
-  email: string;
-  name: string;
-  passwordHash: string;
-  role: "admin" | "member";
-  createdAt: string;
-  profile: Profile;
+export type Education = {
+  school: string;
+  degree?: string;
+  field?: string;
+  from?: string;
+  to?: string;
 };
 
+/** One stop on the path from the club to wherever someone is now. */
+export type TimelineEntry = {
+  year: string;
+  title: string;
+  org?: string;
+  note?: string;
+};
+
+/** A person's entry in the lab directory. Everything except name is optional. */
 export type Profile = {
-  /** Display name shown in the directory. */
   name: string;
   /** Cohort / graduation year, e.g. "2021". */
   cohort?: string;
@@ -53,9 +65,42 @@ export type Profile = {
   bio?: string;
   /** Where they are now (job, school). */
   now?: string;
+  /** One of the fixed buckets so the directory can filter instead of guessing. */
+  whereabouts?: Whereabouts;
   links?: { label: string; href: string }[];
+
+  /** Research / work areas, free tags used for filtering the directory. */
+  interests?: string[];
+  /** Concrete things this person can help juniors with. */
+  helpWith?: string[];
+  /** What this person is currently looking for: collaborators, advice, jobs. */
+  lookingFor?: string[];
+  /** Tools and languages, e.g. Python, Rust, ClickHouse. */
+  skills?: string[];
+  education?: Education[];
+  /** Path from the club onwards: 2021 读研 → 2023 实习 → 2024 工作. */
+  timeline?: TimelineEntry[];
+  /** One line shown under the name in the directory. */
+  headline?: string;
+  /** Filename under DATA_DIR/avatars, not a public URL. */
+  avatar?: string;
+  /** Set once the member finishes the guided setup. */
+  onboardedAt?: string;
+  /** Whether this member is happy to be asked for help directly. */
+  contact?: "open" | "selective" | "quiet";
+
   /** Whether the profile appears in the member directory and on the globe. */
   visible: boolean;
+};
+
+export type Member = {
+  id: string;
+  email: string;
+  name: string;
+  passwordHash: string;
+  role: "admin" | "member";
+  createdAt: string;
+  profile: Profile;
 };
 
 export type Invite = {
@@ -74,17 +119,14 @@ export type Post = {
   id: string;
   authorId: string;
   body: string;
-  /** Topic slug chosen from `topics`, or undefined for general. */
   topic?: string;
   parentId?: string;
   createdAt: string;
   editedAt?: string;
-  /** Member ids that liked this post. */
   likes: string[];
   deletedAt?: string;
 };
 
-/** Pinned announcement, visible at the top of the feed. */
 export type Announcement = {
   id: string;
   title: string;
@@ -95,7 +137,6 @@ export type Announcement = {
   archivedAt?: string;
 };
 
-/** Event with a signup list; `startsAt` is ISO. */
 export type Event = {
   id: string;
   title: string;
@@ -103,7 +144,6 @@ export type Event = {
   startsAt: string;
   endsAt?: string;
   place?: string;
-  /** Meeting link for online sessions. */
   link?: string;
   createdBy: string;
   createdAt: string;
@@ -112,20 +152,17 @@ export type Event = {
   cancelledAt?: string;
 };
 
-/** A link worth keeping: servers, repos, drives, dashboards. */
 export type Resource = {
   id: string;
   title: string;
   url: string;
   kind: string;
   note?: string;
-  /** Only admins can hide or delete; anyone can add. */
   addedBy: string;
   createdAt: string;
   archivedAt?: string;
 };
 
-/** Something in flight, with helpers and a status. */
 export type Project = {
   id: string;
   title: string;
@@ -139,18 +176,68 @@ export type Project = {
   archivedAt?: string;
 };
 
-/** In-app notification, one row per recipient. */
 export type Notice = {
   id: string;
   memberId: string;
-  kind: "reply" | "mention" | "event" | "announcement" | "invite";
+  kind: "reply" | "mention" | "event" | "announcement" | "invite" | "ask";
   text: string;
   href: string;
   createdAt: string;
   readAt?: string;
 };
 
-type Database = {
+/** A direct request for help from one member to another. */
+export type AskReply = {
+  id: string;
+  authorId: string;
+  body: string;
+  createdAt: string;
+};
+
+export type Ask = {
+  id: string;
+  fromId: string;
+  toId: string;
+  topic: string;
+  message: string;
+  /** Copied from the target's profile so the ask survives profile edits. */
+  helpWith?: string;
+  status: "open" | "accepted" | "declined" | "closed";
+  createdAt: string;
+  answeredAt?: string;
+  replies: AskReply[];
+};
+
+/** A long-form write-up: application post-mortem, job hunt, course, paper. */
+export type Experience = {
+  id: string;
+  authorId: string;
+  kind: "申请" | "求职" | "课程" | "论文" | "项目" | "其他";
+  title: string;
+  /** School or company this is about, used to group by destination. */
+  school?: string;
+  company?: string;
+  year: string;
+  result?: string;
+  body: string;
+  tags: string[];
+  createdAt: string;
+  updatedAt: string;
+  /** Bumped whenever the author confirms the advice is still current. */
+  verifiedAt: string;
+  archivedAt?: string;
+};
+
+export type AuditEntry = {
+  id: string;
+  at: string;
+  actorId?: string;
+  action: string;
+  target?: string;
+  detail?: string;
+};
+
+export type Database = {
   members: Member[];
   invites: Invite[];
   posts: Post[];
@@ -159,84 +246,97 @@ type Database = {
   resources: Resource[];
   projects: Project[];
   notices: Notice[];
+  asks: Ask[];
+  experiences: Experience[];
+  audit: AuditEntry[];
+  /** Bumped by every write so clients can detect a stale page. */
+  version: number;
 };
 
-const EMPTY_DB: Database = {
-  members: [],
-  invites: [],
-  posts: [],
-  announcements: [],
-  events: [],
-  resources: [],
-  projects: [],
-  notices: [],
-};
+const arrays = [
+  "members",
+  "invites",
+  "posts",
+  "announcements",
+  "events",
+  "resources",
+  "projects",
+  "notices",
+  "asks",
+  "experiences",
+  "audit",
+] as const;
 
-/* ------------------------------------------------------------------ */
-/* Read/write plumbing                                                 */
-/* ------------------------------------------------------------------ */
-
-let cache: { mtimeMs: number; db: Database } | null = null;
-let writeChain: Promise<unknown> = Promise.resolve();
-
-async function readDb(): Promise<Database> {
-  let stat;
-  try {
-    stat = await fs.stat(DB_FILE);
-  } catch {
-    return EMPTY_DB;
+/** Repairs any older document into the current schema without losing rows. */
+function normaliseDatabase(raw: unknown): Database {
+  if (!raw || typeof raw !== "object") throw new Error("数据库不是一个对象");
+  const source = raw as Record<string, unknown>;
+  const db = {} as Database;
+  for (const key of arrays) {
+    const value = source[key];
+    if (value !== undefined && !Array.isArray(value)) {
+      throw new Error(`数据库字段 ${key} 不是数组`);
+    }
+    (db as unknown as Record<string, unknown>)[key] = value ?? [];
+  }
+  if (!Array.isArray(db.members) || db.members.length === 0) {
+    if (source.members !== undefined) throw new Error("数据库没有成员列表");
   }
 
-  if (cache && cache.mtimeMs === stat.mtimeMs) return cache.db;
-
-  try {
-    const raw = await fs.readFile(DB_FILE, "utf8");
-    const parsed = JSON.parse(raw) as Partial<Database>;
-    const db: Database = {
-      members: Array.isArray(parsed.members) ? parsed.members : [],
-      invites: Array.isArray(parsed.invites) ? parsed.invites : [],
-      posts: Array.isArray(parsed.posts) ? parsed.posts : [],
-      announcements: Array.isArray(parsed.announcements) ? parsed.announcements : [],
-      events: Array.isArray(parsed.events) ? parsed.events : [],
-      resources: Array.isArray(parsed.resources) ? parsed.resources : [],
-      projects: Array.isArray(parsed.projects) ? parsed.projects : [],
-      notices: Array.isArray(parsed.notices) ? parsed.notices : [],
-    };
-    cache = { mtimeMs: stat.mtimeMs, db };
-    return db;
-  } catch {
-    return EMPTY_DB;
+  // Fill defaults that later code assumes, without rewriting the whole file.
+  for (const member of db.members) {
+    member.profile ??= { name: member.name, visible: true };
+    if (typeof member.profile.visible !== "boolean") member.profile.visible = true;
+    member.profile.links ??= [];
+    member.profile.interests ??= [];
+    member.profile.helpWith ??= [];
+    member.profile.lookingFor ??= [];
+    member.profile.skills ??= [];
+    member.profile.education ??= [];
+    // Country codes ("US", "cn") reach the store through imports and older
+    // records; normalising on read keeps every aggregate from splitting
+    // 美国 into "US" and "美国" as two separate rows.
+    if (member.profile.country) {
+      member.profile.country =
+        normaliseCountry(member.profile.country) ?? member.profile.country;
+    }
   }
+  db.version = typeof source.version === "number" ? source.version : 0;
+  return db;
 }
 
-/**
- * Serialise every mutation. Callers recieve the freshly read database, mutate
- * it, and return the next state; the write is atomic (temp file + rename).
- */
-function mutate<T>(
-  updater: (db: Database) => { db: Database; result: T } | { error: string }
-): Promise<T> {
-  const run = writeChain.then(async () => {
-    const current = await readDb();
-    // Deep clone so a failed write cannot leave half-mutated cache state.
-    const draft: Database = JSON.parse(JSON.stringify(current));
-    const outcome = updater(draft);
-    if ("error" in outcome) {
-      throw new Error(outcome.error);
-    }
+export const store = jsonStore<Database>({
+  name: "members.json",
+  empty: () => ({
+    members: [],
+    invites: [],
+    posts: [],
+    announcements: [],
+    events: [],
+    resources: [],
+    projects: [],
+    notices: [],
+    asks: [],
+    experiences: [],
+    audit: [],
+    version: 0,
+  }),
+  normalise: normaliseDatabase,
+});
 
-    await fs.mkdir(DATA_DIR, { recursive: true });
-    const tmp = `${DB_FILE}.${process.pid}.${Date.now()}.tmp`;
-    await fs.writeFile(tmp, JSON.stringify(outcome.db, null, 2), "utf8");
-    await fs.rename(tmp, DB_FILE);
+const readDb = () => store.read();
 
-    const stat = await fs.stat(DB_FILE);
-    cache = { mtimeMs: stat.mtimeMs, db: outcome.db };
-    return outcome.result;
+type Outcome<R> = { data: Database; result: R } | { error: string };
+
+function mutate<R>(fn: (db: Database) => Outcome<R>): Promise<R> {
+  return store.mutate((db) => {
+    const outcome = fn(db);
+    if ("error" in outcome) return outcome;
+    // Every write bumps the version exactly once, here, so callers cannot
+    // forget to invalidate cached reads.
+    outcome.data.version = (outcome.data.version ?? 0) + 1;
+    return outcome;
   });
-
-  writeChain = run.catch(() => undefined);
-  return run;
 }
 
 /* ------------------------------------------------------------------ */
@@ -261,6 +361,38 @@ export async function verifyPassword(
   const expected = Buffer.from(hashHex, "hex");
   if (expected.length !== derived.length) return false;
   return timingSafeEqual(derived, expected);
+}
+
+/* ------------------------------------------------------------------ */
+/* Audit                                                               */
+/* ------------------------------------------------------------------ */
+
+const MAX_AUDIT = 2_000;
+
+function audit(
+  db: Database,
+  entry: Omit<AuditEntry, "id" | "at">
+): void {
+  db.audit.push({
+    ...entry,
+    id: randomBytes(6).toString("hex"),
+    at: new Date().toISOString(),
+  });
+  if (db.audit.length > MAX_AUDIT) {
+    db.audit.splice(0, db.audit.length - MAX_AUDIT);
+  }
+}
+
+export async function recordAudit(entry: Omit<AuditEntry, "id" | "at">) {
+  await mutate<null>((db) => {
+    audit(db, entry);
+    return { data: db, result: null };
+  });
+}
+
+export async function listAudit(limit = 100): Promise<AuditEntry[]> {
+  const db = await readDb();
+  return [...db.audit].reverse().slice(0, limit);
 }
 
 /* ------------------------------------------------------------------ */
@@ -292,20 +424,39 @@ export async function listMembers(): Promise<Member[]> {
 }
 
 export function publicProfile(member: Member) {
+  const p = member.profile;
   return {
     id: member.id,
-    name: member.profile.name || member.name,
-    cohort: member.profile.cohort,
-    program: member.profile.program,
-    city: member.profile.city,
-    country: member.profile.country,
-    lat: member.profile.lat,
-    lng: member.profile.lng,
-    bio: member.profile.bio,
-    now: member.profile.now,
-    links: member.profile.links ?? [],
+    name: p.name || member.name,
+    headline: p.headline,
+    cohort: p.cohort,
+    program: p.program,
+    city: p.city,
+    country: p.country,
+    lat: p.lat,
+    lng: p.lng,
+    bio: p.bio,
+    now: p.now,
+    whereabouts: p.whereabouts,
+    links: p.links ?? [],
+    interests: p.interests ?? [],
+    helpWith: p.helpWith ?? [],
+    lookingFor: p.lookingFor ?? [],
+    skills: p.skills ?? [],
+    education: p.education ?? [],
+    timeline: (p.timeline ?? []).slice().sort((a, b) => a.year.localeCompare(b.year)),
+    avatar: p.avatar ? `/internal/avatars/${member.id}` : undefined,
+    contact: p.contact ?? "open",
+    onboarded: !!p.onboardedAt,
     role: member.role,
+    createdAt: member.createdAt,
   };
+}
+
+export type PublicProfile = ReturnType<typeof publicProfile>;
+
+export function setupProgress(profile: Profile): SetupProgress {
+  return setupProgressPure(profile);
 }
 
 export type SignUpInput = {
@@ -313,7 +464,6 @@ export type SignUpInput = {
   password: string;
   name: string;
   inviteCode?: string;
-  /** The very first account bootstraps the club and becomes admin. */
   allowBootstrap?: boolean;
 };
 
@@ -344,11 +494,10 @@ export async function createMember(input: SignUpInput): Promise<Member> {
       if (!code) return { error: "需要邀请码" };
       const invite = db.invites.find((item) => item.code === code);
       if (!invite) return { error: "邀请码不存在" };
-      if (invite.revoked) return { error: "邀请码已撤销" };
-      if (invite.expiresAt && new Date(invite.expiresAt) < new Date()) {
-        return { error: "邀请码已过期" };
-      }
-      if (invite.used >= invite.seats) return { error: "邀请码名额已用完" };
+      const status = inviteStatusPure(invite);
+      if (status === "revoked") return { error: "邀请码已撤销" };
+      if (status === "expired") return { error: "邀请码已过期" };
+      if (status === "full") return { error: "邀请码名额已用完" };
 
       invite.used += 1;
       invite.usedBy.push(email);
@@ -361,11 +510,28 @@ export async function createMember(input: SignUpInput): Promise<Member> {
       passwordHash,
       role: db.members.length === 0 ? "admin" : "member",
       createdAt: new Date().toISOString(),
-      profile: { name, visible: true },
+      profile: {
+        name,
+        visible: true,
+        contact: "open",
+        links: [],
+        interests: [],
+        helpWith: [],
+        lookingFor: [],
+        skills: [],
+        education: [],
+        timeline: [],
+      },
     };
 
     db.members.push(member);
-    return { db, result: member };
+    audit(db, {
+      actorId: member.id,
+      action: isBootstrap ? "member.bootstrap" : "member.signup",
+      target: member.id,
+      detail: email,
+    });
+    return { data: db, result: member };
   });
 }
 
@@ -378,14 +544,90 @@ export async function updateProfile(
     if (!member) return { error: "成员不存在" };
 
     const clean: Partial<Profile> = {};
+    const str = (value: unknown, max: number) =>
+      typeof value === "string" ? value.trim().slice(0, max) : undefined;
+    const tags = (value: unknown, max = 12) =>
+      Array.isArray(value)
+        ? value
+            .map((item) => String(item).trim())
+            .filter(Boolean)
+            .slice(0, max)
+            .map((item) => item.slice(0, 40))
+        : undefined;
+
     if (typeof patch.name === "string") clean.name = patch.name.trim().slice(0, 60);
-    if (typeof patch.cohort === "string") clean.cohort = patch.cohort.trim().slice(0, 20);
-    if (typeof patch.program === "string") clean.program = patch.program.trim().slice(0, 80);
-    if (typeof patch.city === "string") clean.city = patch.city.trim().slice(0, 60);
-    if (typeof patch.country === "string") clean.country = patch.country.trim().slice(0, 60);
-    if (typeof patch.now === "string") clean.now = patch.now.trim().slice(0, 120);
-    if (typeof patch.bio === "string") clean.bio = patch.bio.trim().slice(0, 600);
+    for (const [key, max] of [
+      ["cohort", 20],
+      ["program", 80],
+      ["city", 60],
+      ["country", 60],
+      ["now", 120],
+      ["headline", 80],
+    ] as const) {
+      const value = str(patch[key], max);
+      if (value !== undefined) clean[key] = value;
+    }
+    if (typeof patch.bio === "string") clean.bio = patch.bio.trim().slice(0, 1200);
     if (typeof patch.visible === "boolean") clean.visible = patch.visible;
+    if (typeof patch.onboardedAt === "string") {
+      clean.onboardedAt = patch.onboardedAt.slice(0, 40);
+    }
+    if (
+      patch.contact === "open" ||
+      patch.contact === "selective" ||
+      patch.contact === "quiet"
+    ) {
+      clean.contact = patch.contact;
+    }
+    if (
+      patch.whereabouts === "在读" ||
+      patch.whereabouts === "深造" ||
+      patch.whereabouts === "实习" ||
+      patch.whereabouts === "工作" ||
+      patch.whereabouts === "间隔年" ||
+      patch.whereabouts === "校友"
+    ) {
+      clean.whereabouts = patch.whereabouts;
+    }
+
+    for (const key of ["interests", "helpWith", "lookingFor", "skills"] as const) {
+      const value = tags(patch[key]);
+      if (value !== undefined) clean[key] = value;
+    }
+
+    if (Array.isArray(patch.education)) {
+      clean.education = patch.education
+        .filter((item) => item && typeof item.school === "string" && item.school.trim())
+        .slice(0, 4)
+        .map((item) => ({
+          school: item.school.trim().slice(0, 80),
+          degree: item.degree?.trim().slice(0, 40) || undefined,
+          field: item.field?.trim().slice(0, 60) || undefined,
+          from: item.from?.trim().slice(0, 10) || undefined,
+          to: item.to?.trim().slice(0, 10) || undefined,
+        }));
+    }
+
+    if (Array.isArray(patch.timeline)) {
+      clean.timeline = patch.timeline
+        .filter(
+          (entry) =>
+            entry &&
+            typeof entry.year === "string" &&
+            entry.year.trim() &&
+            typeof entry.title === "string" &&
+            entry.title.trim()
+        )
+        .slice(0, 8)
+        .map((entry) => ({
+          year: entry.year.trim().slice(0, 10),
+          title: entry.title.trim().slice(0, 60),
+          org: entry.org?.trim().slice(0, 80) || undefined,
+          note: entry.note?.trim().slice(0, 160) || undefined,
+        }))
+        .sort((a, b) => a.year.localeCompare(b.year));
+    }
+
     if (typeof patch.lat === "number" && Number.isFinite(patch.lat)) {
       clean.lat = Math.max(-85, Math.min(85, patch.lat));
     }
@@ -404,20 +646,158 @@ export async function updateProfile(
 
     member.profile = { ...member.profile, ...clean };
     if (clean.name) member.name = clean.name;
-    return { db, result: member };
+    return { data: db, result: member };
   });
+}
+
+/** Self-service password change. Requires the current password. */
+export async function changePassword(
+  memberId: string,
+  current: string,
+  next: string
+): Promise<void> {
+  if (next.length < 8) throw new Error("新密码至少 8 位");
+  const member = await findMemberById(memberId);
+  if (!member) throw new Error("成员不存在");
+  if (!(await verifyPassword(current, member.passwordHash))) {
+    throw new Error("当前密码不正确");
+  }
+  const passwordHash = await hashPassword(next);
+  await mutate<null>((db) => {
+    const row = db.members.find((item) => item.id === memberId);
+    if (!row) return { error: "成员不存在" };
+    row.passwordHash = passwordHash;
+    audit(db, { actorId: memberId, action: "member.password", target: memberId });
+    return { data: db, result: null };
+  });
+}
+
+/**
+ * Admin-issued reset. There is no email service, so this returns a one-time
+ * temporary password that the admin hands over in person.
+ */
+export async function adminResetPassword(
+  memberId: string,
+  actorId: string
+): Promise<string> {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789abcdefghijkmnpqrstuvwxyz";
+  const bytes = randomBytes(12);
+  let temporary = "";
+  for (let i = 0; i < 12; i += 1) {
+    temporary += alphabet[bytes[i] % alphabet.length];
+  }
+  const passwordHash = await hashPassword(temporary);
+  await mutate<null>((db) => {
+    const actor = db.members.find((item) => item.id === actorId);
+    if (!actor || actor.role !== "admin") return { error: "只有管理员可以重置密码" };
+    const row = db.members.find((item) => item.id === memberId);
+    if (!row) return { error: "成员不存在" };
+    row.passwordHash = passwordHash;
+    audit(db, {
+      actorId,
+      action: "member.password.reset",
+      target: memberId,
+      detail: row.email,
+    });
+    return { data: db, result: null };
+  });
+  return temporary;
 }
 
 export async function setRole(
   memberId: string,
-  role: "admin" | "member"
+  role: "admin" | "member",
+  actorId?: string
 ): Promise<void> {
   await mutate<null>((db) => {
     const member = db.members.find((item) => item.id === memberId);
     if (!member) return { error: "成员不存在" };
     member.role = role;
-    return { db, result: null };
+    audit(db, {
+      actorId: actorId ?? memberId,
+      action: "member.role",
+      target: memberId,
+      detail: role,
+    });
+    return { data: db, result: null };
   });
+}
+
+/** Permanently removes an account. Owned content is kept, attributed to 已离开. */
+export async function removeMember(memberId: string, actorId: string) {
+  await mutate<null>((db) => {
+    const actor = db.members.find((item) => item.id === actorId);
+    if (!actor || actor.role !== "admin") return { error: "只有管理员可以删除成员" };
+    if (actorId === memberId) return { error: "不能删除自己" };
+    const index = db.members.findIndex((item) => item.id === memberId);
+    if (index < 0) return { error: "成员不存在" };
+    const [gone] = db.members.splice(index, 1);
+    db.asks = db.asks.filter((ask) => ask.fromId !== memberId && ask.toId !== memberId);
+    audit(db, {
+      actorId,
+      action: "member.remove",
+      target: memberId,
+      detail: gone?.email,
+    });
+    return { data: db, result: null };
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Avatars                                                             */
+/* ------------------------------------------------------------------ */
+
+const AVATAR_DIR = path.join(dataPath("."), "avatars");
+const AVATAR_MAX_BYTES = 400 * 1024;
+const AVATAR_TYPES: Record<string, string> = {
+  "image/jpeg": "jpg",
+  "image/png": "png",
+  "image/webp": "webp",
+};
+
+export async function saveAvatar(
+  memberId: string,
+  file: File
+): Promise<string> {
+  const ext = AVATAR_TYPES[file.type];
+  if (!ext) throw new Error("只支持 JPG、PNG、WebP");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  if (bytes.byteLength > AVATAR_MAX_BYTES) {
+    throw new Error("图片不能超过 400KB（会先在浏览器里压缩）");
+  }
+  await fs.mkdir(AVATAR_DIR, { recursive: true });
+  const name = `${memberId}-${Date.now().toString(36)}.${ext}`;
+  await fs.writeFile(path.join(AVATAR_DIR, name), bytes);
+
+  const previous = await mutate<string | undefined>((db) => {
+    const member = db.members.find((item) => item.id === memberId);
+    if (!member) return { error: "成员不存在" };
+    const old = member.profile.avatar;
+    member.profile.avatar = name;
+    return { data: db, result: old };
+  });
+  if (previous) {
+    await fs.rm(path.join(AVATAR_DIR, previous), { force: true }).catch(() => {});
+  }
+  return name;
+}
+
+export async function readAvatar(
+  memberId: string
+): Promise<{ bytes: Buffer; type: string } | null> {
+  const member = await findMemberById(memberId);
+  const name = member?.profile.avatar;
+  if (!name) return null;
+  const ext = name.split(".").pop() ?? "";
+  const type =
+    Object.entries(AVATAR_TYPES).find(([, value]) => value === ext)?.[0] ??
+    "application/octet-stream";
+  try {
+    const bytes = await fs.readFile(path.join(AVATAR_DIR, name));
+    return { bytes, type };
+  } catch {
+    return null;
+  }
 }
 
 /* ------------------------------------------------------------------ */
@@ -426,13 +806,18 @@ export async function setRole(
 
 const MAX_POST = 2000;
 
-// Topics live in ./topics so client components can import them directly.
 export { topics, isTopic } from "./topics";
 export type { TopicSlug } from "./topics";
 
 export type FeedItem = {
   id: string;
-  author: { id: string; name: string; city?: string; role: Member["role"] };
+  author: {
+    id: string;
+    name: string;
+    city?: string;
+    role: Member["role"];
+    avatar?: string;
+  };
   body: string;
   topic?: string;
   createdAt: string;
@@ -452,8 +837,6 @@ export async function createPost(input: {
   if (!body) throw new Error("写点什么再发");
   if (body.length > MAX_POST) throw new Error("内容太长了");
 
-  const topic = input.topic && isTopic(input.topic) ? input.topic : undefined;
-
   return mutate<Post>((db) => {
     const author = db.members.find((member) => member.id === input.authorId);
     if (!author) return { error: "成员不存在" };
@@ -461,7 +844,6 @@ export async function createPost(input: {
     if (input.parentId) {
       const parent = db.posts.find((post) => post.id === input.parentId);
       if (!parent || parent.deletedAt) return { error: "原帖不存在" };
-      // Keep threads two levels deep: replies to replies attach to the root.
       if (parent.parentId) {
         const root = db.posts.find((post) => post.id === parent.parentId);
         if (!root || root.deletedAt) return { error: "原帖不存在" };
@@ -472,31 +854,47 @@ export async function createPost(input: {
       id: randomBytes(8).toString("hex"),
       authorId: input.authorId,
       body,
-      topic: input.parentId ? undefined : topic,
+      topic: input.parentId ? undefined : input.topic,
       parentId: input.parentId,
       createdAt: new Date().toISOString(),
       likes: [],
     };
     db.posts.push(post);
 
-    // Tell the parent author (or the thread root author) about the reply.
     if (input.parentId) {
       const parent = db.posts.find((item) => item.id === input.parentId);
-      const recipientId = parent?.parentId ?? parent?.authorId;
+      const root = parent?.parentId
+        ? db.posts.find((item) => item.id === parent.parentId)
+        : parent;
+      const recipientId = root?.authorId;
       if (recipientId && recipientId !== input.authorId) {
         const who =
           db.members.find((m) => m.id === input.authorId)?.profile.name ?? "有人";
         pushNotice(db, {
           memberId: recipientId,
           kind: "reply",
-          text: who + " 回复了你的动态",
-          href: "/internal/feed",
+          text: who + " 在「" + truncate(root?.body, 18) + "」下回复了你",
+          href: "/internal/feed#" + input.parentId,
         });
       }
     }
-    return { db, result: post };
+    return { data: db, result: post };
   });
 }
+
+/** Shrinks to a daily cap so one person cannot fill the inbox of 200 others. */
+const POST_DAILY_LIMIT = 40;
+
+export async function postsToday(memberId: string): Promise<number> {
+  const db = await readDb();
+  const since = Date.now() - 86_400_000;
+  return db.posts.filter(
+    (post) =>
+      post.authorId === memberId && new Date(post.createdAt).getTime() > since
+  ).length;
+}
+
+export const dailyPostLimit = POST_DAILY_LIMIT;
 
 export async function toggleLike(
   postId: string,
@@ -508,7 +906,7 @@ export async function toggleLike(
     const index = post.likes.indexOf(memberId);
     if (index >= 0) post.likes.splice(index, 1);
     else post.likes.push(memberId);
-    return { db, result: post.likes.length };
+    return { data: db, result: post.likes.length };
   });
 }
 
@@ -523,21 +921,19 @@ export async function deletePost(postId: string, actorId: string): Promise<void>
     }
     post.deletedAt = new Date().toISOString();
     post.body = "";
-    return { db, result: null };
+    audit(db, { actorId, action: "post.delete", target: postId });
+    return { data: db, result: null };
   });
 }
 
-/** Root posts, newest first, with replies nested one level deep. */
 export async function getFeed(
   viewerId: string,
-  limit = 40
+  limit = 40,
+  topic?: string
 ): Promise<FeedItem[]> {
   const db = await readDb();
   const alive = db.posts.filter((post) => !post.deletedAt);
-
-  const byId = new Map(
-    db.members.map((member) => [member.id, member] as const)
-  );
+  const byId = new Map(db.members.map((member) => [member.id, member] as const));
 
   const shape = (post: Post, replies: FeedItem[]): FeedItem => {
     const author = byId.get(post.authorId);
@@ -548,6 +944,9 @@ export async function getFeed(
         name: author?.profile.name || author?.name || "已离开的成员",
         city: author?.profile.city,
         role: author?.role ?? "member",
+        avatar: author?.profile.avatar
+          ? `/internal/avatars/${post.authorId}`
+          : undefined,
       },
       body: post.body,
       topic: post.topic,
@@ -569,6 +968,7 @@ export async function getFeed(
 
   return alive
     .filter((post) => !post.parentId)
+    .filter((post) => (topic ? post.topic === topic : true))
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
     .slice(0, limit)
     .map((post) =>
@@ -585,6 +985,7 @@ export async function feedStats(): Promise<{
   posts: number;
   replies: number;
   lastAt?: string;
+  authorsThisMonth: number;
 }> {
   const db = await readDb();
   const alive = db.posts.filter((post) => !post.deletedAt);
@@ -593,7 +994,18 @@ export async function feedStats(): Promise<{
     (acc, post) => (!acc || post.createdAt > acc ? post.createdAt : acc),
     undefined
   );
-  return { posts: roots.length, replies: alive.length - roots.length, lastAt: latest };
+  const monthAgo = Date.now() - 30 * 86_400_000;
+  const authors = new Set(
+    alive
+      .filter((post) => new Date(post.createdAt).getTime() > monthAgo)
+      .map((post) => post.authorId)
+  );
+  return {
+    posts: roots.length,
+    replies: alive.length - roots.length,
+    lastAt: latest,
+    authorsThisMonth: authors.size,
+  };
 }
 
 /* ------------------------------------------------------------------ */
@@ -622,19 +1034,15 @@ export async function findInvite(code: string): Promise<Invite | undefined> {
   return db.invites.find((invite) => invite.code === code.trim().toUpperCase());
 }
 
-export function inviteStatus(invite: Invite) {
-  if (invite.revoked) return "revoked" as const;
-  if (invite.expiresAt && new Date(invite.expiresAt) < new Date()) {
-    return "expired" as const;
-  }
-  if (invite.used >= invite.seats) return "full" as const;
-  return "open" as const;
+export function inviteStatus(invite: Invite): InviteStatus {
+  return inviteStatusPure(invite);
 }
 
 export async function createInvite(input: {
   note?: string;
   seats: number;
   days?: number;
+  actorId?: string;
 }): Promise<Invite> {
   const seats = Math.max(1, Math.min(200, Math.floor(input.seats) || 1));
   const days = input.days ? Math.max(1, Math.min(365, Math.floor(input.days))) : undefined;
@@ -656,16 +1064,23 @@ export async function createInvite(input: {
       usedBy: [],
     };
     db.invites.push(invite);
-    return { db, result: invite };
+    audit(db, {
+      actorId: input.actorId,
+      action: "invite.create",
+      target: code,
+      detail: `${seats} 个名额`,
+    });
+    return { data: db, result: invite };
   });
 }
 
-export async function revokeInvite(code: string): Promise<void> {
+export async function revokeInvite(code: string, actorId?: string): Promise<void> {
   await mutate<null>((db) => {
     const invite = db.invites.find((item) => item.code === code);
     if (!invite) return { error: "邀请码不存在" };
     invite.revoked = true;
-    return { db, result: null };
+    audit(db, { actorId, action: "invite.revoke", target: code });
+    return { data: db, result: null };
   });
 }
 
@@ -674,6 +1089,12 @@ export async function revokeInvite(code: string): Promise<void> {
 /* ------------------------------------------------------------------ */
 
 const MAX_NOTICES = 300;
+
+function truncate(value: string | undefined, length: number): string {
+  if (!value) return "";
+  const clean = value.replace(/\s+/g, " ").trim();
+  return clean.length > length ? clean.slice(0, length) + "…" : clean;
+}
 
 function pushNotice(db: Database, notice: Omit<Notice, "id" | "createdAt">) {
   db.notices.push({
@@ -706,7 +1127,7 @@ export async function markNoticesRead(memberId: string): Promise<void> {
     for (const notice of db.notices) {
       if (notice.memberId === memberId && !notice.readAt) notice.readAt = now;
     }
-    return { db, result: null };
+    return { data: db, result: null };
   });
 }
 
@@ -750,6 +1171,7 @@ export async function createAnnouncement(input: {
       body: body.slice(0, 4000),
       authorId: input.authorId,
       createdAt: new Date().toISOString(),
+      publishedAt: new Date().toISOString(),
     };
     db.announcements.push(item);
 
@@ -759,10 +1181,10 @@ export async function createAnnouncement(input: {
         memberId: member.id,
         kind: "announcement",
         text: "新公告：" + item.title,
-        href: "/internal/announcements",
+        href: "/internal/announcements#" + item.id,
       });
     }
-    return { db, result: item };
+    return { data: db, result: item };
   });
 }
 
@@ -773,7 +1195,8 @@ export async function archiveAnnouncement(id: string, actorId: string) {
     const item = db.announcements.find((a) => a.id === id);
     if (!item) return { error: "公告不存在" };
     item.archivedAt = new Date().toISOString();
-    return { db, result: null };
+    audit(db, { actorId, action: "announcement.archive", target: id });
+    return { data: db, result: null };
   });
 }
 
@@ -785,6 +1208,7 @@ export type EventView = Event & {
   host: string;
   attending: boolean;
   attendeeNames: string[];
+  attendeeIds: string[];
   past: boolean;
 };
 
@@ -799,6 +1223,7 @@ export async function listEvents(viewerId: string): Promise<EventView[]> {
       ...event,
       host: byId.get(event.createdBy)?.profile.name ?? "成员",
       attending: event.attendees.includes(viewerId),
+      attendeeIds: [...event.attendees],
       attendeeNames: event.attendees
         .map((id) => byId.get(id)?.profile.name)
         .filter((name): name is string => !!name),
@@ -812,11 +1237,18 @@ export async function listEvents(viewerId: string): Promise<EventView[]> {
     });
 }
 
+/** The next event, for the dashboard. */
+export async function nextEvent(): Promise<EventView | undefined> {
+  const rows = await listEvents("");
+  return rows.find((event) => !event.past);
+}
+
 export async function createEvent(input: {
   authorId: string;
   title: string;
   body?: string;
   startsAt: string;
+  endsAt?: string;
   place?: string;
   link?: string;
   capacity?: number;
@@ -835,6 +1267,7 @@ export async function createEvent(input: {
       title: title.slice(0, 120),
       body: input.body?.trim().slice(0, 2000) || undefined,
       startsAt: startsAt.toISOString(),
+      endsAt: input.endsAt ? new Date(input.endsAt).toISOString() : undefined,
       place: input.place?.trim().slice(0, 80) || undefined,
       link: input.link?.trim().slice(0, 300) || undefined,
       capacity:
@@ -853,10 +1286,10 @@ export async function createEvent(input: {
         memberId: member.id,
         kind: "event",
         text: "新活动：" + event.title,
-        href: "/internal/events",
+        href: "/internal/events#" + event.id,
       });
     }
-    return { db, result: event };
+    return { data: db, result: event };
   });
 }
 
@@ -870,13 +1303,13 @@ export async function toggleAttendance(
     const index = event.attendees.indexOf(memberId);
     if (index >= 0) {
       event.attendees.splice(index, 1);
-      return { db, result: false };
+      return { data: db, result: false };
     }
     if (event.capacity && event.attendees.length >= event.capacity) {
       return { error: "名额已满" };
     }
     event.attendees.push(memberId);
-    return { db, result: true };
+    return { data: db, result: true };
   });
 }
 
@@ -889,13 +1322,35 @@ export async function cancelEvent(id: string, actorId: string) {
       return { error: "只有发起人或管理员可以取消" };
     }
     event.cancelledAt = new Date().toISOString();
-    return { db, result: null };
+    audit(db, { actorId, action: "event.cancel", target: id });
+    return { data: db, result: null };
   });
 }
 
 /* ------------------------------------------------------------------ */
 /* Resources                                                           */
 /* ------------------------------------------------------------------ */
+
+export const resourceKinds = [
+  { slug: "server", cn: "服务器" },
+  { slug: "repo", cn: "代码仓库" },
+  { slug: "drive", cn: "网盘" },
+  { slug: "data", cn: "数据集" },
+  { slug: "doc", cn: "文档" },
+  { slug: "tool", cn: "工具" },
+  { slug: "course", cn: "课程" },
+  { slug: "other", cn: "其他" },
+] as const;
+
+export type ResourceKind = (typeof resourceKinds)[number]["slug"];
+
+export function isResourceKind(value: string): value is ResourceKind {
+  return resourceKinds.some((kind) => kind.slug === value);
+}
+
+export function resourceKindLabel(slug: string): string {
+  return resourceKinds.find((kind) => kind.slug === slug)?.cn ?? slug;
+}
 
 export async function listResources(): Promise<Resource[]> {
   const db = await readDb();
@@ -932,18 +1387,22 @@ export async function createResource(input: {
     throw new Error("只支持 http/https 链接");
   }
 
+  // Anything outside the known kinds is filed under 其他 rather than vanishing
+  // from the grouped view.
+  const kind = isResourceKind(input.kind) ? input.kind : "other";
+
   return mutate<Resource>((db) => {
     const item: Resource = {
       id: randomBytes(8).toString("hex"),
       title: title.slice(0, 80),
       url: parsed.href,
-      kind: input.kind || "other",
+      kind,
       note: input.note?.trim().slice(0, 200) || undefined,
       addedBy: input.addedBy,
       createdAt: new Date().toISOString(),
     };
     db.resources.push(item);
-    return { db, result: item };
+    return { data: db, result: item };
   });
 }
 
@@ -954,7 +1413,8 @@ export async function archiveResource(id: string, actorId: string) {
     const item = db.resources.find((r) => r.id === id);
     if (!item) return { error: "资源不存在" };
     item.archivedAt = new Date().toISOString();
-    return { db, result: null };
+    audit(db, { actorId, action: "resource.archive", target: id });
+    return { data: db, result: null };
   });
 }
 
@@ -989,6 +1449,7 @@ export async function createProject(input: {
   title: string;
   summary?: string;
   status?: Project["status"];
+  links?: { label: string; href: string }[];
 }): Promise<Project> {
   const title = input.title.trim();
   if (!title) throw new Error("请填写项目名");
@@ -1004,12 +1465,12 @@ export async function createProject(input: {
       status: input.status ?? "idea",
       ownerId: input.ownerId,
       helpers: [],
-      links: [],
+      links: (input.links ?? []).slice(0, 3),
       createdAt: now,
       updatedAt: now,
     };
     db.projects.push(project);
-    return { db, result: project };
+    return { data: db, result: project };
   });
 }
 
@@ -1018,7 +1479,7 @@ export async function joinProject(projectId: string, memberId: string) {
     const project = db.projects.find((p) => p.id === projectId);
     if (!project || project.archivedAt) return { error: "项目不存在" };
     if (project.ownerId === memberId) return { error: "你是发起人" };
-    if (project.helpers.includes(memberId)) return { db, result: null };
+    if (project.helpers.includes(memberId)) return { data: db, result: null };
 
     project.helpers.push(memberId);
     project.updatedAt = new Date().toISOString();
@@ -1030,7 +1491,7 @@ export async function joinProject(projectId: string, memberId: string) {
       text: who + " 加入了「" + project.title + "」",
       href: "/internal/projects",
     });
-    return { db, result: null };
+    return { data: db, result: null };
   });
 }
 
@@ -1040,7 +1501,7 @@ export async function leaveProject(projectId: string, memberId: string) {
     if (!project) return { error: "项目不存在" };
     project.helpers = project.helpers.filter((id) => id !== memberId);
     project.updatedAt = new Date().toISOString();
-    return { db, result: null };
+    return { data: db, result: null };
   });
 }
 
@@ -1058,8 +1519,483 @@ export async function setProjectStatus(
     }
     project.status = status;
     project.updatedAt = new Date().toISOString();
-    return { db, result: null };
+    return { data: db, result: null };
   });
+}
+
+/* ------------------------------------------------------------------ */
+/* Asks: the "how do I reach this person" loop                         */
+/* ------------------------------------------------------------------ */
+
+const MAX_ASKS_PER_DAY = 5;
+
+export type AskView = Ask & {
+  from: { id: string; name: string; cohort?: string; avatar?: string };
+  to: { id: string; name: string; cohort?: string; avatar?: string };
+};
+
+function askView(db: Database, ask: Ask): AskView {
+  const person = (id: string) => {
+    const member = db.members.find((item) => item.id === id);
+    return {
+      id,
+      name: member?.profile.name || member?.name || "已离开的成员",
+      cohort: member?.profile.cohort,
+      avatar: member?.profile.avatar ? `/internal/avatars/${id}` : undefined,
+    };
+  };
+  return { ...ask, from: person(ask.fromId), to: person(ask.toId) };
+}
+
+export async function createAsk(input: {
+  fromId: string;
+  toId: string;
+  topic: string;
+  message: string;
+  helpWith?: string;
+}): Promise<Ask> {
+  const message = input.message.trim();
+  const topic = input.topic.trim();
+  if (!topic) throw new Error("写一句你想请教什么");
+  if (message.length < 10) throw new Error("多写几句背景，对方才好回答");
+
+  return mutate<Ask>((db) => {
+    if (input.fromId === input.toId) return { error: "不能向自己求助" };
+    const from = db.members.find((m) => m.id === input.fromId);
+    const to = db.members.find((m) => m.id === input.toId);
+    if (!from || !to) return { error: "成员不存在" };
+    if ((to.profile.contact ?? "open") === "quiet") {
+      return { error: "这位成员暂时不希望收到求助" };
+    }
+    const since = Date.now() - 86_400_000;
+    const today = db.asks.filter(
+      (ask) =>
+        ask.fromId === input.fromId && new Date(ask.createdAt).getTime() > since
+    ).length;
+    if (today >= MAX_ASKS_PER_DAY) {
+      return { error: `一天最多发起 ${MAX_ASKS_PER_DAY} 次求助，明天再来` };
+    }
+
+    const ask: Ask = {
+      id: randomBytes(8).toString("hex"),
+      fromId: input.fromId,
+      toId: input.toId,
+      topic: topic.slice(0, 80),
+      message: message.slice(0, 1200),
+      helpWith: input.helpWith?.slice(0, 40),
+      status: "open",
+      createdAt: new Date().toISOString(),
+      replies: [],
+    };
+    db.asks.push(ask);
+    pushNotice(db, {
+      memberId: input.toId,
+      kind: "ask",
+      text: `${from.profile.name} 向你求助：${ask.topic}`,
+      href: "/internal/asks",
+    });
+    return { data: db, result: ask };
+  });
+}
+
+export async function listAsks(memberId: string): Promise<{
+  incoming: AskView[];
+  outgoing: AskView[];
+}> {
+  const db = await readDb();
+  const sort = (rows: Ask[]) =>
+    rows
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+      .map((ask) => askView(db, ask));
+  return {
+    incoming: sort(db.asks.filter((ask) => ask.toId === memberId)),
+    outgoing: sort(db.asks.filter((ask) => ask.fromId === memberId)),
+  };
+}
+
+export async function setAskStatus(
+  askId: string,
+  actorId: string,
+  status: Ask["status"]
+): Promise<void> {
+  await mutate<null>((db) => {
+    const ask = db.asks.find((item) => item.id === askId);
+    if (!ask) return { error: "求助不存在" };
+    if (ask.toId !== actorId) return { error: "只有被求助的人可以改状态" };
+    ask.status = status;
+    if (status === "accepted") ask.answeredAt = new Date().toISOString();
+    pushNotice(db, {
+      memberId: ask.fromId,
+      kind: "ask",
+      text:
+        status === "accepted"
+          ? `你的求助「${ask.topic}」已被接受`
+          : status === "declined"
+            ? `「${ask.topic}」这次没能安排上`
+            : `「${ask.topic}」已关闭`,
+      href: "/internal/asks",
+    });
+    return { data: db, result: null };
+  });
+}
+
+export async function replyAsk(
+  askId: string,
+  actorId: string,
+  body: string
+): Promise<void> {
+  const text = body.trim();
+  if (!text) throw new Error("写点什么再发");
+  await mutate<null>((db) => {
+    const ask = db.asks.find((item) => item.id === askId);
+    if (!ask) return { error: "求助不存在" };
+    if (ask.toId !== actorId && ask.fromId !== actorId) {
+      return { error: "这不是你的求助" };
+    }
+    if (ask.status !== "accepted" && ask.status !== "open") {
+      return { error: "这个求助已经关闭" };
+    }
+    // First reply from the recipient implicitly accepts.
+    if (ask.toId === actorId && ask.status === "open") {
+      ask.status = "accepted";
+      ask.answeredAt = new Date().toISOString();
+    }
+    ask.replies.push({
+      id: randomBytes(6).toString("hex"),
+      authorId: actorId,
+      body: text.slice(0, 2000),
+      createdAt: new Date().toISOString(),
+    });
+    const otherId = ask.toId === actorId ? ask.fromId : ask.toId;
+    const who = db.members.find((m) => m.id === actorId)?.profile.name ?? "有人";
+    pushNotice(db, {
+      memberId: otherId,
+      kind: "ask",
+      text: `${who} 回复了「${ask.topic}」`,
+      href: "/internal/asks",
+    });
+    return { data: db, result: null };
+  });
+}
+
+/** Members who can plausibly help with a topic, used to suggest people. */
+export async function suggestHelpers(
+  viewerId: string,
+  limit = 4
+): Promise<PublicProfile[]> {
+  const db = await readDb();
+  const viewer = db.members.find((m) => m.id === viewerId);
+  const wanted = new Set(
+    [...(viewer?.profile.lookingFor ?? []), ...(viewer?.profile.interests ?? [])]
+      .map((tag) => tag.toLowerCase())
+  );
+
+  return db.members
+    .filter((m) => m.id !== viewerId && m.profile.visible)
+    .filter((m) => (m.profile.contact ?? "open") !== "quiet")
+    .map((member) => {
+      const tags = [
+        ...(member.profile.helpWith ?? []),
+        ...(member.profile.interests ?? []),
+      ];
+      const score = tags.filter((tag) => wanted.has(tag.toLowerCase())).length;
+      return { member, score };
+    })
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        (b.member.profile.helpWith?.length ?? 0) -
+          (a.member.profile.helpWith?.length ?? 0)
+    )
+    .slice(0, limit)
+    .map(({ member }) => publicProfile(member));
+}
+
+/* ------------------------------------------------------------------ */
+/* Experiences: the knowledge that otherwise graduates away            */
+/* ------------------------------------------------------------------ */
+
+export type ExperienceView = Experience & {
+  author: { id: string; name: string; cohort?: string; avatar?: string };
+};
+
+export const experienceKinds = ["申请", "求职", "课程", "论文", "项目", "其他"] as const;
+
+export async function listExperiences(filter?: {
+  kind?: string;
+  school?: string;
+  query?: string;
+}): Promise<ExperienceView[]> {
+  const db = await readDb();
+  const needle = filter?.query?.trim().toLowerCase();
+  const byId = new Map(db.members.map((m) => [m.id, m] as const));
+
+  return db.experiences
+    .filter((item) => !item.archivedAt)
+    .filter((item) => (filter?.kind ? item.kind === filter.kind : true))
+    .filter((item) =>
+      filter?.school ? item.school === filter.school : true
+    )
+    .filter((item) => {
+      if (!needle) return true;
+      return [
+        item.title,
+        item.body,
+        item.school,
+        item.company,
+        item.result,
+        ...item.tags,
+      ]
+        .filter(Boolean)
+        .some((value) => String(value).toLowerCase().includes(needle));
+    })
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map((item) => {
+      const author = byId.get(item.authorId);
+      return {
+        ...item,
+        author: {
+          id: item.authorId,
+          name: author?.profile.name || author?.name || "已离开的成员",
+          cohort: author?.profile.cohort,
+          avatar: author?.profile.avatar
+            ? `/internal/avatars/${item.authorId}`
+            : undefined,
+        },
+      };
+    });
+}
+
+export async function findExperience(id: string): Promise<ExperienceView | undefined> {
+  const rows = await listExperiences();
+  return rows.find((row) => row.id === id);
+}
+
+export async function createExperience(input: {
+  authorId: string;
+  kind: Experience["kind"];
+  title: string;
+  body: string;
+  school?: string;
+  company?: string;
+  year?: string;
+  result?: string;
+  tags?: string[];
+}): Promise<Experience> {
+  const title = input.title.trim();
+  const body = input.body.trim();
+  if (!title) throw new Error("请填写标题");
+  if (body.length < 40) throw new Error("正文至少写 40 字，别人才用得上");
+
+  return mutate<Experience>((db) => {
+    const author = db.members.find((m) => m.id === input.authorId);
+    if (!author) return { error: "成员不存在" };
+    const now = new Date().toISOString();
+    const item: Experience = {
+      id: randomBytes(8).toString("hex"),
+      authorId: input.authorId,
+      kind: input.kind,
+      title: title.slice(0, 120),
+      body: body.slice(0, 20_000),
+      school: input.school?.trim().slice(0, 80) || undefined,
+      company: input.company?.trim().slice(0, 80) || undefined,
+      year: (input.year ?? "").trim().slice(0, 10) || String(new Date().getFullYear()),
+      result: input.result?.trim().slice(0, 120) || undefined,
+      tags: (input.tags ?? []).slice(0, 8).map((tag) => tag.slice(0, 24)),
+      createdAt: now,
+      updatedAt: now,
+      verifiedAt: now,
+    };
+    db.experiences.push(item);
+    return { data: db, result: item };
+  });
+}
+
+export async function updateExperience(
+  id: string,
+  actorId: string,
+  patch: Partial<Pick<Experience, "title" | "body" | "result" | "tags" | "year">>
+): Promise<void> {
+  await mutate<null>((db) => {
+    const item = db.experiences.find((row) => row.id === id);
+    if (!item) return { error: "文章不存在" };
+    const actor = db.members.find((m) => m.id === actorId);
+    if (item.authorId !== actorId && actor?.role !== "admin") {
+      return { error: "只能改自己写的" };
+    }
+    if (typeof patch.title === "string" && patch.title.trim()) {
+      item.title = patch.title.trim().slice(0, 120);
+    }
+    if (typeof patch.body === "string" && patch.body.trim().length >= 40) {
+      item.body = patch.body.trim().slice(0, 20_000);
+    }
+    if (typeof patch.result === "string") item.result = patch.result.trim().slice(0, 120);
+    if (typeof patch.year === "string") item.year = patch.year.trim().slice(0, 10);
+    if (Array.isArray(patch.tags)) item.tags = patch.tags.slice(0, 8);
+    item.updatedAt = new Date().toISOString();
+    return { data: db, result: null };
+  });
+}
+
+/** "Still true as of today" — resets the staleness clock. */
+export async function verifyExperience(id: string, actorId: string) {
+  await mutate<null>((db) => {
+    const item = db.experiences.find((row) => row.id === id);
+    if (!item) return { error: "文章不存在" };
+    if (item.authorId !== actorId) {
+      const actor = db.members.find((m) => m.id === actorId);
+      if (actor?.role !== "admin") return { error: "只有作者可以确认" };
+    }
+    item.verifiedAt = new Date().toISOString();
+    return { data: db, result: null };
+  });
+}
+
+export async function archiveExperience(id: string, actorId: string) {
+  await mutate<null>((db) => {
+    const item = db.experiences.find((row) => row.id === id);
+    if (!item) return { error: "文章不存在" };
+    const actor = db.members.find((m) => m.id === actorId);
+    if (item.authorId !== actorId && actor?.role !== "admin") {
+      return { error: "只能归档自己写的" };
+    }
+    item.archivedAt = new Date().toISOString();
+    audit(db, { actorId, action: "experience.archive", target: id });
+    return { data: db, result: null };
+  });
+}
+
+/** Schools and companies people have written about, for the destinations page. */
+export async function destinationGroups(): Promise<
+  {
+    name: string;
+    kind: "school" | "company";
+    members: PublicProfile[];
+    experiences: ExperienceView[];
+  }[]
+> {
+  const db = await readDb();
+  const experiences = await listExperiences();
+  const groups = new Map<
+    string,
+    { name: string; kind: "school" | "company"; ids: Set<string>; experiences: ExperienceView[] }
+  >();
+
+  for (const member of db.members) {
+    if (!member.profile.visible) continue;
+    for (const edu of member.profile.education ?? []) {
+      const name = edu.school?.trim();
+      if (!name) continue;
+      const key = `school:${name}`;
+      const group =
+        groups.get(key) ?? { name, kind: "school" as const, ids: new Set<string>(), experiences: [] };
+      group.ids.add(member.id);
+      groups.set(key, group);
+    }
+    const now = member.profile.now;
+    if (now) {
+      // "Citadel · 量化研究员" → company name before the separator.
+      const company = now.split(/[·|@]/)[0]?.trim();
+      if (company && company.length > 1 && company.length < 40) {
+        const key = `company:${company}`;
+        const group =
+          groups.get(key) ?? {
+            name: company,
+            kind: "company" as const,
+            ids: new Set<string>(),
+            experiences: [],
+          };
+        group.ids.add(member.id);
+        groups.set(key, group);
+      }
+    }
+  }
+
+  for (const experience of experiences) {
+    for (const [name, kind] of [
+      [experience.school, "school"],
+      [experience.company, "company"],
+    ] as const) {
+      if (!name) continue;
+      const key = `${kind}:${name}`;
+      const group = groups.get(key);
+      if (group) group.experiences.push(experience);
+    }
+  }
+
+  return [...groups.values()]
+    .map((group) => ({
+      name: group.name,
+      kind: group.kind,
+      members: db.members
+        .filter((member) => group.ids.has(member.id))
+        .map((member) => publicProfile(member)),
+      experiences: group.experiences,
+    }))
+    .sort((a, b) => {
+      // The home university is where everybody started, so it sinks to the end:
+      // the useful signal on this page is where people went *after* SWUFE.
+      const homeRank = (name: string) => (name.includes("西南财经") ? 1 : 0);
+      return (
+        homeRank(a.name) - homeRank(b.name) ||
+        b.members.length - a.members.length ||
+        a.name.localeCompare(b.name)
+      );
+    });
+}
+
+/* ------------------------------------------------------------------ */
+/* Dashboard aggregates                                                */
+/* ------------------------------------------------------------------ */
+
+export async function dashboard(memberId: string) {
+  const db = await readDb();
+  const recentMembers = [...db.members]
+    .filter((member) => member.profile.visible)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .slice(0, 4)
+    .map((member) => publicProfile(member));
+
+  const pendingAsks = db.asks.filter(
+    (ask) => ask.toId === memberId && (ask.status === "open" || ask.status === "accepted")
+  ).length;
+
+  const suggestions = await suggestHelpers(memberId, 3);
+
+  return {
+    members: db.members.length,
+    recentMembers,
+    pendingAsks,
+    suggestions,
+    experiences: db.experiences.filter((item) => !item.archivedAt).length,
+  };
+}
+
+/** Monthly counts of activity, for the yearbook and the dashboard sparkline. */
+export async function activityByMonth(months = 6) {
+  const db = await readDb();
+  const buckets: { key: string; posts: number; events: number; experiences: number; members: number }[] = [];
+  const now = new Date();
+  for (let i = months - 1; i >= 0; i -= 1) {
+    const date = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    buckets.push({
+      key: `${date.getFullYear()}.${String(date.getMonth() + 1).padStart(2, "0")}`,
+      posts: 0,
+      events: 0,
+      experiences: 0,
+      members: 0,
+    });
+  }
+  const touch = (iso: string, key: "posts" | "events" | "experiences" | "members") => {
+    const label = yearOf(iso) + "." + iso.slice(5, 7);
+    const bucket = buckets.find((item) => item.key === label);
+    if (bucket) bucket[key] += 1;
+  };
+  for (const post of db.posts) if (!post.deletedAt) touch(post.createdAt, "posts");
+  for (const event of db.events) if (!event.cancelledAt) touch(event.startsAt, "events");
+  for (const item of db.experiences) if (!item.archivedAt) touch(item.createdAt, "experiences");
+  for (const member of db.members) touch(member.createdAt, "members");
+  return buckets;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1067,7 +2003,7 @@ export async function setProjectStatus(
 /* ------------------------------------------------------------------ */
 
 export type SearchHit = {
-  kind: "post" | "member" | "project" | "resource" | "event";
+  kind: "post" | "member" | "project" | "resource" | "event" | "experience";
   title: string;
   snippet?: string;
   href: string;
@@ -1089,7 +2025,7 @@ export async function search(query: string): Promise<SearchHit[]> {
       kind: "post",
       title: nameOf(post.authorId),
       snippet: post.body.slice(0, 160),
-      href: "/internal/feed",
+      href: "/internal/feed#" + post.id,
     });
   }
 
@@ -1100,7 +2036,11 @@ export async function search(query: string): Promise<SearchHit[]> {
       member.profile.program,
       member.profile.now,
       member.profile.city,
+      member.profile.country,
       member.profile.bio,
+      ...(member.profile.helpWith ?? []),
+      ...(member.profile.interests ?? []),
+      ...(member.profile.skills ?? []),
     ]
       .filter(Boolean)
       .join(" ")
@@ -1116,6 +2056,21 @@ export async function search(query: string): Promise<SearchHit[]> {
     });
   }
 
+  for (const item of db.experiences) {
+    if (item.archivedAt) continue;
+    const hay = [item.title, item.body, item.school, item.company, ...item.tags]
+      .filter(Boolean)
+      .join(" ")
+      .toLowerCase();
+    if (!hay.includes(q)) continue;
+    hits.push({
+      kind: "experience",
+      title: item.title,
+      snippet: [item.school ?? item.company, item.year].filter(Boolean).join(" · "),
+      href: "/internal/experiences/" + item.id,
+    });
+  }
+
   for (const project of db.projects) {
     if (project.archivedAt) continue;
     const hay = (project.title + " " + (project.summary ?? "")).toLowerCase();
@@ -1124,7 +2079,7 @@ export async function search(query: string): Promise<SearchHit[]> {
       kind: "project",
       title: project.title,
       snippet: project.summary?.slice(0, 160),
-      href: "/internal/projects",
+      href: "/internal/projects#" + project.id,
     });
   }
 
@@ -1136,7 +2091,7 @@ export async function search(query: string): Promise<SearchHit[]> {
       kind: "resource",
       title: resource.title,
       snippet: resource.note?.slice(0, 160),
-      href: "/internal/resources",
+      href: "/internal/resources#" + resource.id,
     });
   }
 
@@ -1154,9 +2109,78 @@ export async function search(query: string): Promise<SearchHit[]> {
       kind: "event",
       title: event.title,
       snippet: event.place,
-      href: "/internal/events",
+      href: "/internal/events#" + event.id,
     });
   }
 
   return hits.slice(0, 40);
+}
+
+/* ------------------------------------------------------------------ */
+/* Export / import / restore                                           */
+/* ------------------------------------------------------------------ */
+
+export async function exportDatabase(): Promise<Database> {
+  return readDb();
+}
+
+/** Human-readable bundle: JSON plus a plain text dump of every message. */
+export async function exportBundle(): Promise<{
+  json: string;
+  text: string;
+}> {
+  const db = await readDb();
+  const name = (id: string) =>
+    db.members.find((m) => m.id === id)?.profile.name ?? id;
+  const lines: string[] = [
+    "Swift Coding Club · 数据导出",
+    "导出时间：" + new Date().toISOString(),
+    `成员 ${db.members.length} · 动态 ${db.posts.length} · 经验 ${db.experiences.length} · 活动 ${db.events.length}`,
+    "",
+  ];
+  for (const member of db.members) {
+    lines.push("## 成员 · " + (member.profile.name || member.name));
+    lines.push(`邮箱：${member.email}  届别：${member.profile.cohort ?? "-"}`);
+    if (member.profile.headline) lines.push("简介：" + member.profile.headline);
+    if (member.profile.now) lines.push("现在：" + member.profile.now);
+    if (member.profile.bio) lines.push("", member.profile.bio);
+    lines.push("");
+  }
+  for (const post of db.posts) {
+    if (post.deletedAt) continue;
+    lines.push(`- [${post.createdAt.slice(0, 10)}] ${name(post.authorId)}：${post.body}`);
+  }
+  lines.push("");
+  for (const item of db.experiences) {
+    if (item.archivedAt) continue;
+    lines.push(`## ${item.title}（${item.kind} · ${item.authorId ? name(item.authorId) : ""}）`);
+    lines.push(item.body, "");
+  }
+  return { json: JSON.stringify(db, null, 2), text: lines.join("\n") };
+}
+
+/**
+ * Restores a whole database from an uploaded export. Validates the shape before
+ * touching the live file so a wrong file cannot wipe the site.
+ */
+export async function importDatabase(raw: string): Promise<{ counts: Record<string, number> }> {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error("这不是一个 JSON 文件");
+  }
+  const db = normaliseDatabase(parsed);
+  if (!Array.isArray(db.members) || db.members.length === 0) {
+    throw new Error("备份里没有成员，拒绝导入");
+  }
+  if (!db.members.every((member) => member?.id && member?.email && member?.passwordHash)) {
+    throw new Error("成员数据不完整，拒绝导入");
+  }
+  await store.replace(db, "import");
+  return {
+    counts: Object.fromEntries(
+      arrays.map((key) => [key, (db[key] as unknown[]).length])
+    ),
+  };
 }

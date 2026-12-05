@@ -19,7 +19,7 @@ export default function Membership() {
       <div className="grid gap-10 border-t border-ink pt-6 sm:grid-cols-2 sm:gap-12">
         <div>
           <p className="text-[15px] leading-[1.95] text-ink-2">
-            我们是一个学生社团。每周有技术分享和项目例会，学期内跟着一个真实项目往前走；内部的地球地图和资料库只对受邀成员开放。
+            我们是一个学生社团。每周有技术分享和项目例会，学期内跟着一个真实项目往前走；内部的地球地图、成员档案和经验库只对受邀成员开放。
           </p>
           <p className="mt-4 text-[15px] leading-[1.95] text-ink-2">
             如果你已经在写代码，带着你的项目来；如果你刚开始，带着问题来。
@@ -49,8 +49,10 @@ export default function Membership() {
             ))}
           </ul>
 
-          <p className="mt-8 font-display text-[21px] italic leading-snug text-ink-2">
-            “Igniting ideas, fostering collaboration.”
+          {/* v0 closed with an English slogan that said nothing. A concrete
+              commitment is more persuasive than a phrase. */}
+          <p className="mt-8 border-l-2 border-red pl-3 text-[14px] leading-[1.9] text-ink-2">
+            加入之后你会得到：一个写明你在做什么的档案、一条能联系上历届前辈的线、以及一个把踩过的坑留给下一届的地方。
           </p>
         </div>
       </div>

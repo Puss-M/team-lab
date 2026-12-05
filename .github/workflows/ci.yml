@@ -9,17 +9,26 @@ permissions:
   contents: read
 
 jobs:
-  build:
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
         with:
+          # Node 22+ is required for `node --test` with TypeScript stripping.
           node-version: "22"
           cache: npm
       - run: npm ci
+
+      # The durability rules and the profile model are the parts that must not
+      # regress silently; they run without a browser or a database.
+      - run: npm run typecheck
+      - run: npm run test
+      - run: npm run lint
+
+      # A production build catches App Router mistakes that tsc cannot see
+      # (bad server/client boundaries, missing exports from "use server").
       - run: npm run build
         env:
-          # 构建期占位值：Supabase 凭证只在运行时真正使用
-          NEXT_PUBLIC_SUPABASE_URL: https://placeholder.supabase.co
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: placeholder-anon-key
+          # Build-time placeholders only; the app reads no external service.
+          SESSION_SECRET: ci-placeholder-secret-at-least-16

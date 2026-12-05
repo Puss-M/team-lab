@@ -3,115 +3,133 @@
 [![CI](https://github.com/Puss-M/team-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/Puss-M/team-lab/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**写代码，也写研究。**  
+**写代码，也写研究。**
 The AI & Quant Trading Community at SWUFE — 西南财经大学 AI × 量化交易社区。
 
-The site is built as a research publication: a public journal, a ledger of the
-projects we are working on, and an **invite-only lab space** with a member map,
-profiles, and internal documents.
+这个站点的目标不是「有个网站」，而是**能传下去**：每一届的人找得到上一届，
+每一届踩过的坑留得下来，即使哪天没人维护了，数据也不会跟着消失。
 
 ---
 
-## Preview
+## 两种界面，一套语言
 
-### Home — 研究通讯 / Research Notes
+站点**故意**分成两张皮，它们共用纸色、墨黑和那一点信号红，但节奏完全不同：
 
-![Home](public/readme-assets/home-banner.png)
+| | 对外 `/` | 对内 `/internal` |
+| --- | --- | --- |
+| 像什么 | 一本研究通讯 | 一个每天打开的工作台 |
+| 骨架 | 报头、分栏、账本式表格 | 紧凑顶栏 + 手机底部标签 |
+| 首要场景 | 别人第一次了解我们 | 手机上扫码进来，五分钟填完档案 |
+| 排版密度 | 疏（可以慢慢读） | 密（一屏看到重点） |
 
-### Research — 项目与研究
-
-![Research](public/readme-assets/projects-showcase.png)
-
-### Archive — 内部知识库
-
-![Archive](public/readme-assets/knowledge-base.png)
-
----
-
-## Design
-
-- **Palette** — paper `#f4f4ef`, ink `#131510`, one signal red `#c2301c`.
-  Red is annotated ink: links, access marks, figure callouts, the closing period.
-- **Type** — Newsreader (Latin display), Songti / 宋体 (Chinese display),
-  Archivo (UI), IBM Plex Mono (data and figure labels).
-- **Structure** — masthead, section rail, hairline rules and ledger tables
-  instead of cards, glows or stock imagery.
-- **Figure 1** is drawn in SVG and computed from its own synthetic series:
-  moving averages and crossovers are real math; the caption says it is schematic.
-- **The member globe** is `d3-geo` orthographic projection in SVG — no WebGL,
-  same paper-and-ink language. Points come from each member's profile; arcs are
-  great-circle paths back to the Chengdu base. Drag or arrow keys rotate it.
+对内空间不继承对外站的导航和页脚——这是两个 route group
+（`(site)` 与 `internal`）各自带 chrome 的原因。
 
 ---
 
-## Routes
+## 内部空间有什么
 
-| Route | Purpose |
+| 页面 | 作用 |
 | --- | --- |
-| `/` | Home: lead article, research, journal, where-we-are, library, membership |
-| `/blog` | Public journal and MDX articles |
-| `/join` | How to get an invitation (composes an email to `club@gofintech.cn`) |
-| `/internal` | Member map — a d3-geo globe of where members are |
-| `/internal/members` | Member directory grouped by cohort |
-| `/internal/members/[id]` | Public profile of a visible member |
-| `/internal/me` | Edit your own profile (city, bio, links, visibility) |
-| `/internal/docs` | Internal library (MDX under `content/private/docs`) |
-| `/internal/invites` | Admin: issue/revoke invite codes and QR codes |
-| `/internal/signin` · `/internal/signup` | Sign in with email, or sign up with an invite code |
-
-## Membership model
-
-Invite-only, self-hosted accounts — no GitHub organisation token required.
-
-1. The **first** account to register bootstraps the club and becomes `admin`.
-2. An admin issues an invite code with a seat count and expiry
-   (`/internal/invites`); each code also renders a QR pointing at
-   `/internal/signup?code=…`.
-3. A new member registers with that code; the seat is consumed atomically.
-4. Passwords are stored as `scrypt` hashes; sessions are signed HMAC cookies
-   carrying only the member id. Roles and visibility are re-read per request,
-   so revoking access is immediate.
-
-Data lives in `var/members.json` behind `src/lib/members/store.ts` — a single
-module with atomic writes and a serialised write chain. Swapping it for
-Supabase, D1 or Postgres does not touch the pages or server actions.
+| `/internal` | 工作台：本周活动、待处理求助、新动态、可以请教的人、近半年活跃度 |
+| `/internal/members` | 找人：按「能帮什么」、届别、城市筛，卡片带头像 |
+| `/internal/members/[id]` | 个人档案：路径时间线、教育、写过的经验，右侧「向 TA 请教」 |
+| `/internal/asks` | 求助收件箱：别人问你的、你问别人的、回复线程 |
+| `/internal/map` | 地球：打开就对准成员分布，同城聚合，个人档案里以本人为中心 |
+| `/internal/destinations` | 去向：按学校 / 公司列出人和相关经验 |
+| `/internal/experiences` | 经验库：申请、求职、课程、论文复盘，带模板和「最后确认」时间 |
+| `/internal/feed` | 新鲜事：按话题筛，回复框点开才出现 |
+| `/internal/events` `resources` `projects` `announcements` | 活动、资源、项目、公告 |
+| `/internal/notices` | 收件箱 |
+| `/internal/me` `settings` | 档案编辑（含头像、路径时间线）、账号与密码 |
+| `/internal/handover` | **数据与交接**：导出、导入、快照、操作记录 |
+| `/internal/yearbook` | 年鉴：从数据自动生成，打印即 PDF |
+| `/internal/people` `invites` | 管理员：成员管理（重置密码、升降级、删除）、邀请码 |
 
 ---
 
-## Getting Started
+## 传给下一个人
+
+这部分是产品功能，不是部署笔记。
+
+- **一次读写损坏不会毁站。** 读到无法解析的 JSON 时，文件被重命名为
+  `*.corrupt-<时间>`，并且**拒绝一切写入**，直到有人恢复备份。它绝不会把
+  空数据当成「新站点」——那会让下一次写入清空所有人。
+- **每次写入前自动快照。** 存 `var/backups/`，滚动保留 20 份。
+- **原子写入。** 先写临时文件再 rename，不会留下写一半的文件。
+- **一键导出** JSON + 可读 TXT。TXT 是给「将来代码跑不起来」的情况准备的。
+- **导入前校验**：形状不对、没有成员的备份会被拒绝，不会覆盖现有数据。
+- **站内交接面板** `/internal/handover` 列出数据规模、最近写入、操作记录。
+- **`docs/HANDOVER.md`** 是给接手人的手册：服务器、域名、证书、故障排查、
+  交接清单、恢复演练。
+
+---
+
+## 快速开始
 
 ```bash
 npm install
-npm run dev
+npm run dev            # http://localhost:3000
 ```
 
-Open [http://localhost:3000](http://localhost:3000).
-
-### Environment
-
-Create `.env.local`:
+`.env.local`：
 
 ```bash
-SESSION_SECRET=...   # openssl rand -base64 32 — required in production
+SESSION_SECRET=...     # openssl rand -base64 32，生产环境必填
 ```
 
-`var/members.json` holds accounts and invites and is git-ignored. It needs a
-writable filesystem, so a serverless host must swap the store for a database
-first. See `ENV_SETUP.md`.
+数据库为空时，**第一个注册的人自动成为管理员**，之后所有人都需要邀请码。
 
-### Content
-
-- `data/blog/*.mdx` — public journal posts (frontmatter: title, date, summary, authors, tags).
-- `content/private/docs/*.mdx` — member documents, rendered only inside `/internal`.
+### 命令
 
 ```bash
-npm run build   # production build
-npm run lint    # eslint
+npm run typecheck      # tsc --noEmit
+npm test               # node --test（数据加固、Markdown、限流、档案模型）
+npm run lint           # eslint
+npm run build          # 生产构建（output: standalone）
+npm start              # 起 standalone 服务，自动补齐静态资源
+```
+
+> **不要用 `next start`。** 项目是 `output: "standalone"`，`next start` 会跑旧产物。
+> `npm start` 会先把 `.next/static` 和 `public/` 补进 bundle，再启动 `server.js`。
+
+---
+
+## 数据
+
+全部内容是一个 JSON：`<DATA_DIR>/members.json`（默认 `./var`）。
+`var/` 已被 git 忽略——里面有密码哈希，永远不要提交。
+
+`src/lib/members/` 的分工：
+
+| 文件 | 内容 |
+| --- | --- |
+| `db.ts` | 文件读写、快照、损坏处理（零依赖，可单测） |
+| `store.ts` | 全部数据模型和业务规则 |
+| `actions.ts` | 全部服务端动作 |
+| `session.ts` | HMAC 签名 cookie |
+| `rate.ts` | 登录 / 注册 / 改密码限流 |
+| `pure.ts` | 无依赖纯函数（档案完成度、邀请状态、标签解析…） |
+| `markdown.ts` | 成员长文的 Markdown 解析（不执行 MDX） |
+| `places.ts` | 城市 / 国家表，含别名归一 |
+| `topics.ts` | 动态分类 |
+
+换数据库只需要重写 `store.ts` 的数据访问，页面和动作不动。
+
+---
+
+## 部署
+
+见 **[docs/HANDOVER.md](docs/HANDOVER.md)**（交接手册，含从零重建、故障排查、
+恢复演练）与 `deploy/`。
+
+```bash
+HOST=user@server ./deploy/release.sh   # 类型检查 → 测试 → 构建 → 上传 → 健康检查 → 失败自动回滚
 ```
 
 ---
 
-## Join Us
+## 加入
 
-Membership is by invitation. Ask an existing member, or write to
-[club@gofintech.cn](mailto:club@gofintech.cn) — see [/join](https://team.gofintech.cn/join).
+邀请制。找一位在册成员，或写信到
+[club@gofintech.cn](mailto:club@gofintech.cn) — 见 [/join](https://team.gofintech.cn/join)。

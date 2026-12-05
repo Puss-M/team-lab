@@ -1,7 +1,9 @@
+import type { Metadata } from "next";
 import Link from "next/link";
 import Section from "./Section";
 import { listMembers } from "@/lib/members/store";
 import { homeBase } from "@/lib/members/places";
+import { groupByCountry } from "@/lib/members/setup";
 
 /**
  * Public aggregate of where members are. Counts only — no names, no
@@ -17,17 +19,14 @@ export default async function Destinations() {
       member.profile.city
   );
 
-  const byCountry = new Map<string, { count: number; cities: Set<string> }>();
-  for (const member of visible) {
-    const country = member.profile.country || "其他";
-    const bucket = byCountry.get(country) ?? { count: 0, cities: new Set() };
-    bucket.count += 1;
-    bucket.cities.add(member.profile.city as string);
-    byCountry.set(country, bucket);
-  }
-
-  const rows = [...byCountry.entries()].sort(([, a], [, b]) => b.count - a.count);
+  const rows = groupByCountry(
+    visible.map((member) => ({
+      country: member.profile.country,
+      city: member.profile.city,
+    }))
+  );
   const cities = new Set(visible.map((member) => member.profile.city)).size;
+  const experiences = members.filter((member) => member.profile.whereabouts === "校友").length;
 
   return (
     <Section
@@ -45,6 +44,7 @@ export default async function Destinations() {
             位成员在地图上
             <br />
             {cities} 个城市 · {rows.length} 个国家与地区
+            {experiences > 0 ? ` · ${experiences} 位校友` : ""}
           </p>
         </div>
 
@@ -58,20 +58,20 @@ export default async function Destinations() {
           </p>
         ) : (
           <ul>
-            {rows.map(([country, data]) => (
+            {rows.map((row) => (
               <li
-                key={country}
+                key={row.country}
                 className="grid grid-cols-12 items-baseline gap-3 border-b border-rule py-3.5"
               >
                 <span className="col-span-5 text-[15px] text-ink sm:col-span-4">
-                  {country}
+                  {row.country}
                 </span>
                 <span className="col-span-5 truncate font-mono text-[11px] text-ink-3 sm:col-span-6">
-                  {[...data.cities].slice(0, 4).join(" · ")}
-                  {data.cities.size > 4 ? " …" : ""}
+                  {row.cities.slice(0, 4).join(" · ")}
+                  {row.cities.length > 4 ? " …" : ""}
                 </span>
                 <span className="col-span-2 text-right font-mono text-[11px] text-ink-2">
-                  {data.count}
+                  {row.count}
                 </span>
               </li>
             ))}

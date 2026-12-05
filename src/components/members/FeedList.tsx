@@ -9,6 +9,7 @@ import {
 } from "@/lib/members/actions";
 import type { FeedItem } from "@/lib/members/store";
 import { topics } from "@/lib/members/topics";
+import Avatar from "./Avatar";
 
 const initial: FormState = {};
 
@@ -29,33 +30,64 @@ function topicLabel(slug?: string) {
   return topics.find((topic) => topic.slug === slug);
 }
 
+/**
+ * Reply box that stays folded until someone wants it.
+ *
+ * v0 rendered one reply input under every post and every reply, so a 20-post
+ * thread carried 30 empty inputs down the page. A single "回复" affordance per
+ * post is enough, and it makes the reading surface the default.
+ */
 function ReplyForm({ parentId }: { parentId: string }) {
   const [state, formAction, pending] = useActionState(postAction, initial);
+  const [open, setOpen] = useState(false);
   const [body, setBody] = useState("");
 
+  if (!open) {
+    return (
+      <button
+        type="button"
+        onClick={() => setOpen(true)}
+        className="mt-1.5 font-mono text-[10.5px] text-ink-3 transition-colors hover:text-red"
+      >
+        回复
+      </button>
+    );
+  }
+
   return (
-    <form action={formAction} className="mt-3">
+    <form action={formAction} className="mt-2">
       <input type="hidden" name="parentId" value={parentId} />
-      <div className="flex items-baseline gap-3">
-        <input
+      <div className="flex items-end gap-2">
+        <textarea
           name="body"
           value={body}
           onChange={(event) => setBody(event.target.value)}
           maxLength={2000}
+          rows={2}
+          autoFocus
           placeholder="回复…"
-          className="min-w-0 flex-1 border-0 border-b border-rule bg-transparent py-1.5 text-[13.5px] text-ink placeholder:text-ink-3 focus:border-ink focus:outline-none"
           aria-label="回复内容"
+          className="wb-textarea flex-1"
         />
-        <button
-          type="submit"
-          disabled={pending || body.trim().length === 0}
-          className="font-mono text-[11px] text-ink-3 transition-colors hover:text-red disabled:opacity-40"
-        >
-          {pending ? "…" : "回复"}
-        </button>
+        <div className="flex shrink-0 flex-col gap-1">
+          <button
+            type="submit"
+            disabled={pending || body.trim().length === 0}
+            className="wb-btn wb-btn-solid wb-btn-sm"
+          >
+            {pending ? "…" : "发送"}
+          </button>
+          <button
+            type="button"
+            onClick={() => setOpen(false)}
+            className="wb-quiet text-center hover:text-red"
+          >
+            取消
+          </button>
+        </div>
       </div>
       {state.error ? (
-        <p role="alert" className="mt-1.5 text-[11.5px] text-red">
+        <p className="wb-error" role="alert">
           {state.error}
         </p>
       ) : null}
@@ -66,30 +98,32 @@ function ReplyForm({ parentId }: { parentId: string }) {
 function PostBody({ item, isReply }: { item: FeedItem; isReply?: boolean }) {
   const topic = topicLabel(item.topic);
   return (
-    <div className="min-w-0">
-      <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-        <span className={isReply ? "text-[13.5px] font-medium text-ink" : "text-[14.5px] font-medium text-ink"}>
+    <div className="min-w-0 flex-1">
+      <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+        <span
+          className={
+            isReply
+              ? "text-[12.5px] font-medium text-ink"
+              : "text-[13.5px] font-medium text-ink"
+          }
+        >
           {item.author.name}
         </span>
         {item.author.role === "admin" ? (
           <span className="font-mono text-[9px] text-ink-3">管理员</span>
         ) : null}
         {item.author.city ? (
-          <span className="font-mono text-[9.5px] text-ink-3">
-            {item.author.city}
-          </span>
+          <span className="font-mono text-[9px] text-ink-3">{item.author.city}</span>
         ) : null}
-        <time className="label" dateTime={item.createdAt}>
-          {ago(item.createdAt)}
-        </time>
+        <span className="wb-quiet">{ago(item.createdAt)}</span>
         {topic ? (
-          <span className="font-mono text-[9.5px] text-red">#{topic.cn}</span>
+          <span className="font-mono text-[9px] text-red">#{topic.cn}</span>
         ) : null}
       </div>
 
       <p
-        className={`mt-1.5 whitespace-pre-line leading-[1.9] text-ink-2 ${
-          isReply ? "text-[13.5px]" : "text-[15px]"
+        className={`mt-1 whitespace-pre-line leading-[1.8] text-ink-2 ${
+          isReply ? "text-[12.5px]" : "text-[13.5px]"
         }`}
       >
         {item.body}
@@ -100,12 +134,12 @@ function PostBody({ item, isReply }: { item: FeedItem; isReply?: boolean }) {
 
 function PostActions({ item }: { item: FeedItem }) {
   return (
-    <div className="mt-2.5 flex items-baseline gap-4">
+    <div className="mt-1 flex items-baseline gap-3.5">
       <form action={likeAction}>
         <input type="hidden" name="id" value={item.id} />
         <button
           type="submit"
-          className={`font-mono text-[11px] transition-colors ${
+          className={`font-mono text-[10.5px] transition-colors ${
             item.likedByMe ? "text-red" : "text-ink-3 hover:text-red"
           }`}
           aria-pressed={item.likedByMe}
@@ -118,7 +152,7 @@ function PostActions({ item }: { item: FeedItem }) {
           <input type="hidden" name="id" value={item.id} />
           <button
             type="submit"
-            className="font-mono text-[11px] text-ink-3 transition-colors hover:text-red"
+            className="font-mono text-[10.5px] text-ink-3 transition-colors hover:text-red"
           >
             删除
           </button>
@@ -131,8 +165,8 @@ function PostActions({ item }: { item: FeedItem }) {
 export default function FeedList({ items }: { items: FeedItem[] }) {
   if (items.length === 0) {
     return (
-      <p className="border-t border-rule py-8 text-[14px] leading-[1.9] text-ink-2">
-        还没有人发过动态。写下第一条——读过的一篇论文、正在调的一个 bug、或者想找人一起做的事。
+      <p className="wb-empty">
+        还没有这方面的动态。写下第一条——读过的一篇论文、正在调的一个 bug、或者想找人一起做的事。
       </p>
     );
   }
@@ -140,22 +174,42 @@ export default function FeedList({ items }: { items: FeedItem[] }) {
   return (
     <ul>
       {items.map((item) => (
-        <li key={item.id} className="border-b border-rule py-6">
-          <PostBody item={item} />
-          <PostActions item={item} />
+        <li key={item.id} id={item.id} className="border-b border-rule py-3.5">
+          <div className="flex items-start gap-2.5">
+            <Avatar
+              name={item.author.name}
+              src={item.author.avatar}
+              size={28}
+              className="mt-0.5"
+            />
+            <PostBody item={item} />
+          </div>
+          <div className="pl-[38px]">
+            <PostActions item={item} />
 
-          {item.replies.length > 0 ? (
-            <ul className="mt-3 border-l border-rule pl-4">
-              {item.replies.map((reply) => (
-                <li key={reply.id} className="border-b border-rule py-3 last:border-b-0">
-                  <PostBody item={reply} isReply />
-                  <PostActions item={reply} />
-                </li>
-              ))}
-            </ul>
-          ) : null}
+            {item.replies.length > 0 ? (
+              <ul className="mt-2 border-l border-rule pl-3">
+                {item.replies.map((reply) => (
+                  <li key={reply.id} id={reply.id} className="border-b border-rule py-2 last:border-b-0">
+                    <div className="flex items-start gap-2">
+                      <Avatar
+                        name={reply.author.name}
+                        src={reply.author.avatar}
+                        size={22}
+                        className="mt-0.5"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <PostBody item={reply} isReply />
+                        <PostActions item={reply} />
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
 
-          <ReplyForm parentId={item.id} />
+            <ReplyForm parentId={item.id} />
+          </div>
         </li>
       ))}
     </ul>

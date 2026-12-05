@@ -1,0 +1,17 @@
+team.gofintech.cn {
+	encode zstd gzip
+
+	@internal path /internal/*
+	header @internal X-Robots-Tag "noindex, nofollow"
+
+	reverse_proxy 127.0.0.1:3010 {
+		header_up X-Real-IP {remote_host}
+	}
+
+	log {
+		output file /var/log/caddy/team.log {
+			roll_size 10mb
+			roll_keep 5
+		}
+	}
+}

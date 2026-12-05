@@ -1,89 +1,59 @@
-# 部署到自有服务器
+# 部署
 
-Next.js 以 `output: "standalone"` 构建，`node server.js` 运行，端口 **3010**；
-Caddy 终止 TLS 并反代。成员数据在 `/srv/swift/var/members.json`。
+完整交接手册见 **[../docs/HANDOVER.md](../docs/HANDOVER.md)**。这里只放操作要点。
 
-> 先在 `/etc/caddy/sites/swift.caddy` 里只放 `team.gofintech.cn` 一段，
-> Caddy 会自动申请证书。子域等 DNS 就绪后再加。
+## 拓扑
 
-## 一次性准备（服务器）
+| 项 | 值 |
+| --- | --- |
+| 构建产物 | `output: "standalone"`，`node server.js` |
+| 端口 | `3010` |
+| 数据 | `/srv/swift/var/members.json`（+ `backups/`、`avatars/`） |
+| 反向代理 | Caddy，`/etc/caddy/sites/swift.caddy` |
+| 服务 | `swift.service` |
+| 发布 | `/srv/swift/releases/<时间戳>`，`current` 为软链 |
+
+## 一次性准备
 
 ```bash
 adduser --system --group --home /srv/swift swift
 mkdir -p /srv/swift/releases /srv/swift/var
 chown -R swift:swift /srv/swift
+chmod 750 /srv/swift/var
+
+install -m 600 /dev/null /srv/swift/.env
+# 写入：SESSION_SECRET（openssl rand -base64 32）、DATA_DIR、PORT、HOSTNAME
+chown swift:swift /srv/swift/.env
+
+cp swift.service /etc/systemd/system/
+systemctl enable --now swift
+
+cp swift.caddy /etc/caddy/sites/
+systemctl reload caddy
 ```
 
-`/etc/systemd/system/swift.service`:
-
-```ini
-[Unit]
-Description=Swift Coding Club
-After=network.target
-
-[Service]
-Type=simple
-User=swift
-Group=swift
-WorkingDirectory=/srv/swift/current
-Environment=NODE_ENV=production
-Environment=PORT=3010
-Environment=HOSTNAME=127.0.0.1
-Environment=DATA_DIR=/srv/swift/var
-Environment=SESSION_COOKIE_DOMAIN=gofintech.cn
-EnvironmentFile=/srv/swift/.env
-ExecStart=/usr/bin/node server.js
-Restart=always
-RestartSec=3
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=true
-ReadWritePaths=/srv/swift/var
-
-[Install]
-WantedBy=multi-user.target
-```
-
-`/srv/swift/.env`（`chmod 600`，属主 swift）:
-
-```bash
-SESSION_SECRET=<openssl rand -base64 32>
-```
-
-`/etc/caddy/sites/swift.caddy`:
-
-```caddy
-# team.gofintech.cn —— 实验室主站（邀请制）
-team.gofintech.cn {
-	encode zstd gzip
-	request_body { max_size 8MiB }
-	route {
-		reverse_proxy 127.0.0.1:3010 {
-			transport http { dial_timeout 5s response_header_timeout 60s }
-			header_up X-Forwarded-Proto {scheme}
-		}
-	}
-	header -Server
-	log {
-		output file /var/log/caddy/swift.access.log { roll_size 20MiB roll_keep 7 }
-		format json
-	}
-}
-```
-
-> 子域（`talk.` / `notes.` / `tools.`）先指向同一后端；等各自内容成型再拆分。
+`swift.service` 和 `swift.caddy` 都在本目录，已包含数据目录写权限、
+内部路径 `noindex` 和日志滚动。
 
 ## 每次发布
 
 ```bash
-export HOST=user@your-server           # 必填
-export KEY=~/.ssh/your_deploy_key      # 可选，默认 ~/.ssh/id_ed25519
-./deploy/release.sh                    # 构建、上传、切版本、重启
+HOST=user@server ./deploy/release.sh
 ```
+
+脚本会依次执行类型检查和测试，构建，上传，切软链，重启，然后**用
+`/` 的健康检查确认返回 200**。任一步失败会自动切回上一个 release。
 
 ## DNS
 
-`team` / `talk` / `notes` / `tools` 四条 A 记录指向服务器公网 IP。
-如果 `gofintech.cn` 还在 Cloudflare 代理后面，需要**先关闭这些记录的橙色云**
-（或改用 Cloudflare Tunnel），否则 Caddy 申请证书会失败。
+`team.gofintech.cn` 一条 A 记录指向服务器公网 IP。
+
+**必须是灰云（DNS only）。** Caddy 用 HTTP-01 签 Let's Encrypt 证书，
+橙色云（代理开启）会让验证失败；反复重试还会触发 Let's Encrypt 限流。
+站内的 `cinyama.gofintech.cn` 就是灰云的参照。
+
+## 不做的事
+
+- 不拆子域。一个站内分区分就够——三套认证和运维成本对「没人接手」最不利。
+- 不用 `next start`。
+- 不把 `var/` 提交进仓库。

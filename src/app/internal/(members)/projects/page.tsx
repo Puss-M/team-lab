@@ -16,37 +16,40 @@ export default async function ProjectsPage() {
 
   return (
     <div>
-      <header className="border-b border-ink pb-6">
-        <p className="label">实验室 · Projects</p>
-        <h1 className="display-cn mt-3 text-[clamp(1.9rem,3.6vw,2.75rem)] text-ink">
-          在做什么
-        </h1>
-        <p className="mt-4 max-w-[560px] text-[14.5px] leading-[1.9] text-ink-2">
+      <header className="wb-head">
+        <p className="wb-eyebrow">实验室 · Projects</p>
+        <h1 className="wb-title">在做什么</h1>
+        <p className="wb-lede">
           实验室进行中的项目。想帮忙就直接加入，发起人会收到通知。
         </p>
       </header>
 
-      <div className="mt-8 grid gap-10 lg:grid-cols-12 lg:gap-8">
-        <section className="lg:col-span-8">
-          <h2 className="border-b border-rule pb-2.5 font-mono text-[10.5px] tracking-[0.02em] text-red">
-            进行中 · {active.length}
-          </h2>
-          <ProjectList items={active} viewerId={member.id} empty="暂时没有进行中的项目。开一个新的？" />
-
-          {rest.length > 0 ? (
-            <>
-              <h2 className="mt-10 border-b border-rule pb-2.5 font-mono text-[10.5px] tracking-[0.02em] text-ink-3">
-                暂停与已上线 · {rest.length}
-              </h2>
-              <ProjectList items={rest} viewerId={member.id} />
-            </>
-          ) : null}
-        </section>
-
-        <section className="lg:col-span-4">
+      <details className="wb-disclosure mt-4">
+        <summary>开一个项目</summary>
+        <div className="wb-disclosure-body">
           <ProjectForm />
+        </div>
+      </details>
+
+      <section className="wb-section">
+        <div className="wb-section-head">
+          <h2 className="wb-section-title">进行中</h2>
+          <span className="wb-quiet">{active.length}</span>
+        </div>
+        <ProjectList items={active} viewerId={member.id} empty="暂时没有进行中的项目。开一个新的？" />
+      </section>
+
+      {rest.length > 0 ? (
+        <section className="wb-section">
+          <div className="wb-section-head">
+            <h2 className="wb-section-title" style={{ color: "var(--ink-3)" }}>
+              暂停与已上线
+            </h2>
+            <span className="wb-quiet">{rest.length}</span>
+          </div>
+          <ProjectList items={rest} viewerId={member.id} />
         </section>
-      </div>
+      ) : null}
     </div>
   );
 }

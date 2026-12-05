@@ -1,0 +1,23 @@
+[Unit]
+Description=Swift Coding Club lab site
+After=network.target
+
+[Service]
+Type=simple
+User=swift
+Group=swift
+WorkingDirectory=/srv/swift/current
+EnvironmentFile=/srv/swift/.env
+ExecStart=/usr/bin/env node /srv/swift/current/server.js
+Restart=always
+RestartSec=3
+
+# The app owns one data directory and nothing else.
+ReadWritePaths=/srv/swift/var
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ProtectHome=true
+
+[Install]
+WantedBy=multi-user.target

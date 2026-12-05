@@ -636,3 +636,825 @@ body {
     scroll-behavior: auto !important;
   }
 }
+
+/* ==================================================================
+   Workbench — the internal space.
+   Same paper / ink / red DNA as the public journal, but built as a tool:
+   compact chrome, bottom tabs on phones, content in the first screenful.
+   Every class is prefixed `wb-` so the two skins never leak into each other.
+================================================================== */
+
+@layer components {
+  .wb {
+    --wb-bar: 52px;
+    --wb-tabs: 56px;
+    min-height: 100vh;
+    padding-bottom: calc(var(--wb-tabs) + env(safe-area-inset-bottom));
+    background: var(--paper);
+  }
+
+  /* Top bar ------------------------------------------------------- */
+
+  .wb-bar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    background: color-mix(in srgb, var(--paper) 94%, transparent);
+    backdrop-filter: saturate(140%) blur(8px);
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .wb-bar-inner {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    height: var(--wb-bar);
+    max-width: 960px;
+    margin-inline: auto;
+    padding-inline: 16px;
+  }
+
+  .wb-brand {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 7px;
+    min-width: 0;
+  }
+
+  .wb-brand-dot {
+    width: 7px;
+    height: 7px;
+    background: var(--red);
+    align-self: center;
+    flex: none;
+  }
+
+  .wb-brand-cn {
+    font-family: var(--type-display);
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--ink);
+    letter-spacing: 0.02em;
+  }
+
+  .wb-brand-en {
+    font-family: var(--type-mono);
+    font-size: 9px;
+    color: var(--ink-3);
+    letter-spacing: 0.04em;
+    margin-left: 1px;
+  }
+
+  .wb-bar-actions {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+  }
+
+  .wb-icon-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 7px 9px;
+    font-family: var(--type-sans);
+    font-size: 12.5px;
+    color: var(--ink-2);
+    border: 1px solid transparent;
+    transition: color 0.15s ease, border-color 0.15s ease;
+  }
+
+  .wb-icon-btn:hover {
+    color: var(--red);
+    border-color: var(--rule);
+  }
+
+  .wb-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 15px;
+    height: 15px;
+    padding-inline: 4px;
+    background: var(--red);
+    color: var(--paper);
+    font-family: var(--type-mono);
+    font-size: 9px;
+    line-height: 1;
+    border-radius: 999px;
+  }
+
+  .wb-avatar-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 6px 4px 4px;
+    border: 1px solid var(--rule);
+  }
+
+  .wb-avatar-link:hover {
+    border-color: var(--ink-3);
+  }
+
+  .wb-avatar-name {
+    font-size: 12.5px;
+    color: var(--ink);
+    max-width: 9em;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  /* Slide-down sheet (phones) ------------------------------------ */
+
+  .wb-sheet {
+    border-top: 1px solid var(--rule);
+    background: var(--paper);
+    padding: 14px 16px 18px;
+    animation: fade 0.14s ease both;
+  }
+
+  .wb-sheet-group + .wb-sheet-group {
+    margin-top: 14px;
+  }
+
+  .wb-sheet-title {
+    font-family: var(--type-mono);
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
+    color: var(--ink-3);
+    margin-bottom: 6px;
+  }
+
+  .wb-sheet-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 8px;
+  }
+
+  .wb-sheet-links a {
+    display: inline-block;
+    padding: 7px 11px;
+    border: 1px solid var(--rule);
+    font-size: 13px;
+    color: var(--ink);
+  }
+
+  .wb-sheet-links a.is-active {
+    border-color: var(--red);
+    color: var(--red);
+  }
+
+  .wb-sheet-foot {
+    display: flex;
+    gap: 18px;
+    margin-top: 18px;
+    padding-top: 12px;
+    border-top: 1px solid var(--rule);
+  }
+
+  .wb-quiet {
+    font-family: var(--type-mono);
+    font-size: 10.5px;
+    color: var(--ink-3);
+    letter-spacing: 0.02em;
+  }
+
+  .wb-quiet:hover {
+    color: var(--red);
+  }
+
+  /* Profile nudge ------------------------------------------------- */
+
+  .wb-nudge {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    max-width: 960px;
+    margin-inline: auto;
+    padding: 9px 16px;
+    font-size: 12px;
+    line-height: 1.5;
+    color: var(--ink-2);
+    background: color-mix(in srgb, var(--red) 6%, var(--paper));
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .wb-nudge:hover {
+    color: var(--red);
+  }
+
+  /* Main column -------------------------------------------------- */
+
+  .wb-main {
+    max-width: 960px;
+    margin-inline: auto;
+    padding: 18px 16px 40px;
+    /* Filter rows contain long unbreakable CJK/latin tag lists; without this a
+       single wide row widens the whole document on a phone. */
+    overflow-x: clip;
+  }
+
+  /* Belt and braces for the same failure inside a card. */
+  .wb-card,
+  .wb-person,
+  .wb-row-main,
+  .wb-sheet-links {
+    min-width: 0;
+  }
+
+  @media (min-width: 768px) {
+    .wb-main {
+      padding: 26px 24px 64px;
+    }
+  }
+
+  /* Bottom tabs --------------------------------------------------- */
+
+  .wb-tabs {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    z-index: 40;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    height: calc(var(--wb-tabs) + env(safe-area-inset-bottom));
+    padding-bottom: env(safe-area-inset-bottom);
+    background: color-mix(in srgb, var(--paper) 97%, transparent);
+    backdrop-filter: saturate(140%) blur(8px);
+    border-top: 1px solid var(--rule);
+  }
+
+  .wb-tab {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    font-size: 12px;
+    color: var(--ink-3);
+    transition: color 0.15s ease;
+  }
+
+  .wb-tab-cn {
+    font-size: 12.5px;
+    letter-spacing: 0.02em;
+  }
+
+  .wb-tab.is-active {
+    color: var(--ink);
+  }
+
+  .wb-tab.is-active::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 22px;
+    height: 2px;
+    background: var(--red);
+  }
+
+  .wb-tab .wb-badge {
+    position: absolute;
+    top: 7px;
+    left: calc(50% + 10px);
+  }
+
+  @media (min-width: 768px) {
+    .wb-tabs {
+      display: none;
+    }
+
+    .wb {
+      padding-bottom: 0;
+    }
+
+    .wb-only-phone {
+      display: none;
+    }
+  }
+
+  @media (max-width: 767px) {
+    .wb-only-wide {
+      display: none;
+    }
+
+    .wb-brand-en {
+      display: none;
+    }
+  }
+
+  /* Page-level primitives ---------------------------------------- */
+
+  .wb-head {
+    padding-bottom: 14px;
+    border-bottom: 1px solid var(--ink);
+  }
+
+  .wb-eyebrow {
+    font-family: var(--type-mono);
+    font-size: 9.5px;
+    letter-spacing: 0.05em;
+    color: var(--ink-3);
+    text-transform: uppercase;
+  }
+
+  .wb-title {
+    font-family: var(--type-display);
+    font-size: clamp(22px, 3.6vw, 30px);
+    font-weight: 600;
+    line-height: 1.24;
+    letter-spacing: 0.005em;
+    color: var(--ink);
+    margin-top: 6px;
+    text-wrap: balance;
+  }
+
+  .wb-lede {
+    margin-top: 8px;
+    max-width: 60ch;
+    font-size: 13px;
+    line-height: 1.75;
+    color: var(--ink-2);
+  }
+
+  .wb-section {
+    margin-top: 26px;
+  }
+
+  .wb-section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 6px;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .wb-section-title {
+    font-family: var(--type-mono);
+    font-size: 10px;
+    letter-spacing: 0.05em;
+    color: var(--red);
+    text-transform: uppercase;
+  }
+
+  .wb-more {
+    font-family: var(--type-mono);
+    font-size: 10px;
+    color: var(--ink-3);
+  }
+
+  .wb-more:hover {
+    color: var(--red);
+  }
+
+  /* Dense list rows ---------------------------------------------- */
+
+  .wb-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 11px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  .wb-row:last-child {
+    border-bottom: 0;
+  }
+
+  .wb-row-main {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .wb-row-name {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--ink);
+    line-height: 1.45;
+  }
+
+  .wb-row-meta {
+    font-size: 11.5px;
+    line-height: 1.5;
+    color: var(--ink-3);
+  }
+
+  .wb-row-body {
+    font-size: 13px;
+    line-height: 1.72;
+    color: var(--ink-2);
+  }
+
+  /* Cards used sparingly, only where a thing is an object --------- */
+
+  .wb-card {
+    border: 1px solid var(--rule);
+    background: color-mix(in srgb, #fff 34%, var(--paper));
+    padding: 14px;
+  }
+
+  .wb-card-title {
+    font-family: var(--type-display);
+    font-size: 17px;
+    font-weight: 600;
+    line-height: 1.35;
+    color: var(--ink);
+  }
+
+  /* Tags --------------------------------------------------------- */
+
+  .wb-tag {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border: 1px solid var(--rule);
+    font-size: 11px;
+    line-height: 1.6;
+    color: var(--ink-2);
+    background: transparent;
+    transition: border-color 0.15s ease, color 0.15s ease;
+  }
+
+  button.wb-tag:hover {
+    border-color: var(--red);
+    color: var(--red);
+  }
+
+  .wb-tag.is-on {
+    border-color: var(--red);
+    color: var(--red);
+  }
+
+  .wb-tag-quiet {
+    border-color: transparent;
+    background: var(--paper-2);
+    color: var(--ink-2);
+  }
+
+  /* Buttons ------------------------------------------------------ */
+
+  .wb-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 34px;
+    padding: 7px 13px;
+    border: 1px solid var(--ink);
+    font-size: 12.5px;
+    font-weight: 500;
+    line-height: 1.2;
+    color: var(--ink);
+    background: transparent;
+    transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    cursor: pointer;
+  }
+
+  .wb-btn:hover {
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .wb-btn-solid {
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .wb-btn-solid:hover {
+    background: var(--red);
+    border-color: var(--red);
+  }
+
+  .wb-btn-red {
+    border-color: var(--red);
+    color: var(--red);
+  }
+
+  .wb-btn-red:hover {
+    background: var(--red);
+    color: var(--paper);
+  }
+
+  .wb-btn-sm {
+    min-height: 28px;
+    padding: 4px 9px;
+    font-size: 11.5px;
+  }
+
+  .wb-btn-quiet {
+    border-color: var(--rule);
+    color: var(--ink-3);
+  }
+
+  .wb-btn-quiet:hover {
+    border-color: var(--ink);
+    background: transparent;
+    color: var(--ink);
+  }
+
+  .wb-btn:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  /* Forms -------------------------------------------------------- */
+
+  .wb-field {
+    display: block;
+    margin-bottom: 12px;
+  }
+
+  .wb-field > span,
+  .wb-field > label {
+    display: block;
+    margin-bottom: 4px;
+    font-family: var(--type-mono);
+    font-size: 9.5px;
+    letter-spacing: 0.04em;
+    color: var(--ink-3);
+    text-transform: uppercase;
+  }
+
+  /* Allow a plain `<div class="wb-field"><label/><input/><p/></div>` shape so
+     markup written before the workbench skin still looks native here. */
+  .wb-field input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]),
+  .wb-field textarea,
+  .wb-field select {
+    width: 100%;
+    border: 1px solid var(--rule);
+    background: color-mix(in srgb, #fff 40%, var(--paper));
+    padding: 8px 10px;
+    font-family: var(--type-sans);
+    font-size: 13.5px;
+    line-height: 1.6;
+    color: var(--ink);
+    border-radius: 0;
+  }
+
+  .wb-field textarea {
+    resize: vertical;
+    min-height: 76px;
+  }
+
+  .wb-field input:focus,
+  .wb-field textarea:focus,
+  .wb-field select:focus {
+    outline: none;
+    border-color: var(--ink);
+    background: #fff;
+  }
+
+  .wb-field input::placeholder,
+  .wb-field textarea::placeholder {
+    color: #93968b;
+  }
+
+  .wb-input,
+  .wb-textarea,
+  .wb-select {
+    width: 100%;
+    border: 1px solid var(--rule);
+    background: color-mix(in srgb, #fff 40%, var(--paper));
+    padding: 8px 10px;
+    font-family: var(--type-sans);
+    font-size: 13.5px;
+    line-height: 1.6;
+    color: var(--ink);
+    border-radius: 0;
+  }
+
+  .wb-textarea {
+    resize: vertical;
+    min-height: 76px;
+  }
+
+  .wb-input:focus,
+  .wb-textarea:focus,
+  .wb-select:focus {
+    outline: none;
+    border-color: var(--ink);
+    background: #fff;
+  }
+
+  .wb-input::placeholder,
+  .wb-textarea::placeholder {
+    color: #93968b;
+  }
+
+  .wb-hint {
+    margin-top: 4px;
+    font-size: 11px;
+    line-height: 1.6;
+    color: var(--ink-3);
+  }
+
+  .wb-error {
+    margin-top: 8px;
+    padding-left: 8px;
+    border-left: 2px solid var(--red);
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--red);
+  }
+
+  .wb-ok {
+    margin-top: 8px;
+    padding-left: 8px;
+    border-left: 2px solid var(--green);
+    font-size: 12px;
+    line-height: 1.6;
+    color: var(--green);
+  }
+
+  /* Disclosure: forms folded away until needed ------------------- */
+
+  .wb-disclosure > summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    cursor: pointer;
+    list-style: none;
+    font-family: var(--type-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.03em;
+    color: var(--ink-3);
+    padding: 4px 0;
+  }
+
+  .wb-disclosure > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .wb-disclosure > summary::before {
+    content: "+";
+    font-family: var(--type-sans);
+    font-size: 13px;
+    line-height: 1;
+    color: var(--red);
+  }
+
+  .wb-disclosure[open] > summary::before {
+    content: "−";
+  }
+
+  .wb-disclosure > summary:hover {
+    color: var(--red);
+  }
+
+  .wb-disclosure-body {
+    margin-top: 10px;
+    padding: 12px;
+    border: 1px solid var(--rule);
+    background: color-mix(in srgb, #fff 30%, var(--paper));
+  }
+
+  /* Dashboard ---------------------------------------------------- */
+
+  .wb-hero {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 10px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--ink);
+  }
+
+  .wb-hero-title {
+    font-family: var(--type-display);
+    font-size: clamp(21px, 3.4vw, 26px);
+    font-weight: 600;
+    line-height: 1.3;
+    color: var(--ink);
+  }
+
+  .wb-hero-sub {
+    margin-top: 3px;
+    font-family: var(--type-mono);
+    font-size: 10.5px;
+    color: var(--ink-3);
+    letter-spacing: 0.02em;
+  }
+
+  .wb-stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+    gap: 1px;
+    background: var(--rule);
+    border: 1px solid var(--rule);
+    margin-top: 14px;
+  }
+
+  .wb-stat {
+    background: var(--paper);
+    padding: 10px 12px;
+  }
+
+  /* A partial last row would show the rule colour as a grey block. Painting the
+     container instead and outlining each cell keeps every row looking full. */
+  .wb-stats {
+    background: var(--paper);
+  }
+
+  .wb-stats .wb-stat {
+    outline: 1px solid var(--rule);
+    outline-offset: 0;
+  }
+
+  .wb-stat-value {
+    font-family: var(--type-display);
+    font-size: 21px;
+    line-height: 1.1;
+    color: var(--ink);
+  }
+
+  .wb-stat-label {
+    margin-top: 2px;
+    font-family: var(--type-mono);
+    font-size: 9px;
+    letter-spacing: 0.04em;
+    color: var(--ink-3);
+  }
+
+  /* Next-event strip -------------------------------------------- */
+
+  .wb-next {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    padding: 12px 14px;
+    border: 1px solid var(--rule);
+    border-left: 3px solid var(--red);
+    background: color-mix(in srgb, var(--red) 4%, var(--paper));
+  }
+
+  .wb-next-when {
+    font-family: var(--type-mono);
+    font-size: 10.5px;
+    letter-spacing: 0.03em;
+    color: var(--red);
+  }
+
+  .wb-next-title {
+    font-size: 14px;
+    font-weight: 500;
+    color: var(--ink);
+    line-height: 1.45;
+  }
+
+  .wb-next-meta {
+    font-size: 11.5px;
+    color: var(--ink-3);
+  }
+
+  /* Empty states ------------------------------------------------ */
+
+  .wb-empty {
+    padding: 18px 0 22px;
+    font-size: 13px;
+    line-height: 1.8;
+    color: var(--ink-3);
+  }
+
+  /* People cards ------------------------------------------------ */
+
+  .wb-people {
+    display: grid;
+    gap: 10px;
+  }
+
+  @media (min-width: 640px) {
+    .wb-people {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  .wb-person {
+    display: block;
+    padding: 12px 13px;
+    border: 1px solid var(--rule);
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+  }
+
+  .wb-person:hover {
+    border-color: var(--ink-3);
+    background: color-mix(in srgb, #fff 30%, var(--paper));
+  }
+
+  .wb-person-top {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+  }
+}
+
