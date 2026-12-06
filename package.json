@@ -37,5 +37,12 @@
     "tailwindcss": "^4",
     "typescript": "^5"
   },
-  "description": "西南财经大学 AI × 量化交易社区 · 研究通讯"
+  "description": "西南财经大学 AI × 量化交易社区 · 研究通讯",
+  "browserslist": [
+    "last 2 Chrome versions",
+    "last 2 Edge versions",
+    "last 3 Safari versions",
+    "last 2 iOS major versions",
+    "last 2 Firefox versions"
+  ]
 }

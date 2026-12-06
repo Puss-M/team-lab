@@ -3,14 +3,15 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { nav, site } from "@/lib/site";
+import { useHasSession } from "@/components/layout/useHasSession";
 
-export default function MobileMenu({
-  signedIn,
-  memberName,
-}: {
-  signedIn: boolean;
-  memberName?: string;
-}) {
+/**
+ * Session state is read on the client (see useHasSession) so the public site
+ * stays statically rendered. The member's name is not available here without a
+ * fetch, so the entry point is generic.
+ */
+export default function MobileMenu() {
+  const signedIn = useHasSession() === true;
   const [open, setOpen] = useState(false);
   const sheetRef = useRef<HTMLDivElement>(null);
   const closeRef = useRef<HTMLButtonElement>(null);
@@ -141,7 +142,7 @@ export default function MobileMenu({
                 onClick={() => setOpen(false)}
                 className="btn btn-solid w-full"
               >
-                进入成员区{memberName ? ` · ${memberName}` : ""}
+                进入成员区
               </Link>
             ) : (
               <div className="flex flex-col gap-3">

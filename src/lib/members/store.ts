@@ -13,6 +13,7 @@ import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:cry
 import { promisify } from "node:util";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { unstable_cache } from "next/cache";
 import { jsonStore, dataPath } from "./db";
 import { normaliseCountry } from "./places";
 import { parseEventTime } from "./datetime";
@@ -1308,6 +1309,66 @@ export async function markNoticesRead(memberId: string): Promise<void> {
     return { data: db, result: null };
   }, { lowRisk: true });
 }
+
+/* ------------------------------------------------------------------ */
+/* Public aggregates                                                   */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Where members are, for the public homepage.
+ *
+ * Only counts and city names leave this function — no ids, no names — so it is
+ * safe to cache and serve to anonymous visitors.
+ *
+ * Cached for 10 minutes: this is a "how far does the club reach" statistic, and
+ * a member who fills in their city does not need it to appear in the same
+ * second. The homepage otherwise re-reads the database and re-groups on every
+ * single request.
+ */
+async function computePublicPlaces() {
+  const db = await readDb();
+  const visible = db.members.filter(
+    (member) =>
+      member.profile.visible &&
+      typeof member.profile.lat === "number" &&
+      Boolean(member.profile.city)
+  );
+  return {
+    total: visible.length,
+    alumni: db.members.filter((m) => m.profile.whereabouts === "校友").length,
+    rows: groupByCountryForPublic(
+      visible.map((member) => ({
+        country: member.profile.country,
+        city: member.profile.city,
+      }))
+    ),
+  };
+}
+
+/** Cheap local grouping; kept here so the public cache needs no client import. */
+function groupByCountryForPublic(
+  rows: { country?: string; city?: string }[]
+): { country: string; count: number; cities: string[] }[] {
+  const map = new Map<string, { count: number; cities: Set<string> }>();
+  for (const row of rows) {
+    const country = row.country?.trim() || "未标注";
+    const bucket = map.get(country) ?? { count: 0, cities: new Set<string>() };
+    bucket.count += 1;
+    if (row.city?.trim()) bucket.cities.add(row.city.trim());
+    map.set(country, bucket);
+  }
+  return [...map.entries()]
+    .map(([country, v]) => ({
+      country,
+      count: v.count,
+      cities: [...v.cities].sort((a, b) => a.localeCompare(b, "zh-CN")),
+    }))
+    .sort((a, b) => b.count - a.count || a.country.localeCompare(b.country));
+}
+
+export const publicPlaces = unstable_cache(computePublicPlaces, ["public-places"], {
+  revalidate: 600,
+});
 
 /* ------------------------------------------------------------------ */
 /* Announcements                                                       */

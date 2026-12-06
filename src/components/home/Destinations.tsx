@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import Section from "./Section";
-import { listMembers } from "@/lib/members/store";
+import { publicPlaces } from "@/lib/members/store";
 import { homeBase } from "@/lib/members/places";
-import { groupByCountry } from "@/lib/members/setup";
 
 /**
  * Public aggregate of where members are. Counts only — no names, no
@@ -11,22 +10,10 @@ import { groupByCountry } from "@/lib/members/setup";
  * the member directory, which stays behind the invite wall.
  */
 export default async function Destinations() {
-  const members = await listMembers();
-  const visible = members.filter(
-    (member) =>
-      member.profile.visible &&
-      typeof member.profile.lat === "number" &&
-      member.profile.city
-  );
-
-  const rows = groupByCountry(
-    visible.map((member) => ({
-      country: member.profile.country,
-      city: member.profile.city,
-    }))
-  );
-  const cities = new Set(visible.map((member) => member.profile.city)).size;
-  const experiences = members.filter((member) => member.profile.whereabouts === "校友").length;
+  // Cached for 10 minutes; see publicPlaces() for why that is acceptable here.
+  const { total, alumni, rows } = await publicPlaces();
+  const cities = new Set(rows.flatMap((row) => row.cities)).size;
+  const experiences = alumni;
 
   return (
     <Section
@@ -38,7 +25,7 @@ export default async function Destinations() {
       <div className="border-t border-ink">
         <div className="flex flex-wrap items-baseline gap-x-10 gap-y-2 border-b border-rule py-4">
           <p className="font-display text-[clamp(2.4rem,4.5vw,3.4rem)] leading-none text-ink">
-            {visible.length}
+            {total}
           </p>
           <p className="text-[13px] leading-relaxed text-ink-3">
             位成员在地图上

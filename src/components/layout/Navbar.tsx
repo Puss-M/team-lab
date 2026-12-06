@@ -1,13 +1,11 @@
 import Link from "next/link";
 import Mark from "@/components/brand/Mark";
 import MobileMenu from "@/components/layout/MobileMenu";
+import { NavSession } from "@/components/layout/useHasSession";
 import Nameplate from "@/components/layout/Nameplate";
 import { nav, site } from "@/lib/site";
-import { currentMember } from "@/lib/members/session";
-import { signOutAction } from "@/lib/members/actions";
 
-export default async function Navbar() {
-  const member = await currentMember();
+export default function Navbar() {
 
   const brand = (
     <Link
@@ -55,44 +53,44 @@ export default async function Navbar() {
           </nav>
 
           <div className="flex items-center gap-4">
-            {member ? (
-              <>
-                <Link
-                  href="/internal/members"
-                  className="font-mono text-[12px] text-ink-3 transition-colors hover:text-red"
-                >
-                  成员区
-                </Link>
-                <form action={signOutAction}>
-                  <button
-                    type="submit"
+            {/* Session state is resolved on the client so the public site can
+                stay statically rendered; see useHasSession.ts. */}
+            <NavSession
+              signedInSlot={
+                <>
+                  <Link
+                    href="/internal/members"
+                    className="font-mono text-[12px] text-ink-3 transition-colors hover:text-red"
+                  >
+                    成员区
+                  </Link>
+                  <a
+                    href="/internal/signout"
                     className="font-mono text-[12px] text-ink-3 transition-colors hover:text-red"
                   >
                     退出
-                  </button>
-                </form>
-              </>
-            ) : (
-              <>
-                <Link
-                  href="/internal/signin"
-                  className="hidden font-mono text-[12px] text-ink-3 transition-colors hover:text-red sm:inline-flex"
-                >
-                  成员登录
-                </Link>
-                <Link
-                  href="/join"
-                  className="btn btn-solid btn-sm hidden sm:inline-flex"
-                >
-                  申请加入
-                </Link>
-              </>
-            )}
-
-            <MobileMenu
-              signedIn={!!member}
-              memberName={member?.profile.name || member?.name}
+                  </a>
+                </>
+              }
+              signedOutSlot={
+                <>
+                  <Link
+                    href="/internal/signin"
+                    className="hidden font-mono text-[12px] text-ink-3 transition-colors hover:text-red sm:inline-flex"
+                  >
+                    成员登录
+                  </Link>
+                  <Link
+                    href="/join"
+                    className="btn btn-solid btn-sm hidden sm:inline-flex"
+                  >
+                    申请加入
+                  </Link>
+                </>
+              }
             />
+
+            <MobileMenu />
           </div>
         </div>
       </div>
