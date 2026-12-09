@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 
 import {
   parseEventTime,
+  parseEventWindow,
   toLocalInput,
   formatEventTime,
   daysUntil,
@@ -79,4 +80,19 @@ test("safeHttpUrl accepts normal links and adds a scheme when missing", () => {
   assert.equal(safeHttpUrl("example.com/b"), "https://example.com/b");
   assert.equal(safeHttpUrl(""), undefined);
   assert.equal(safeHttpUrl(undefined), undefined);
+});
+
+test("invalid calendar dates and clock rollover never silently reschedule an event", () => {
+  for (const value of ["2026-02-31T19:30", "1900-02-29T08:00Z", "2024-04-31T19:00+08:00",
+    "2026-01-01T24:00", "12/06/2026 19:30"]) {
+    assert.equal(parseEventTime(value), null, value);
+  }
+  assert.equal(parseEventTime("2000-02-29T19:30:10.123")?.toISOString(), "2000-02-29T11:30:10.123Z");
+});
+
+test("event windows compare instants, not clock strings", () => {
+  assert.throws(() => parseEventWindow("2026-12-06T20:00", "2026-12-06T12:00Z"), /晚于/);
+  assert.throws(() => parseEventWindow("2026-12-06T20:00", "2026-12-06T11:59Z"), /晚于/);
+  assert.ok(parseEventWindow("2026-12-06T20:00", "2026-12-06T12:01Z").endsAt);
+  assert.equal(parseEventWindow("2026-12-06T20:00").endsAt, null);
 });

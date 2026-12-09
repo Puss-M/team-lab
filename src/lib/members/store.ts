@@ -16,7 +16,7 @@ import path from "node:path";
 import { unstable_cache } from "next/cache";
 import { jsonStore, dataPath } from "./db";
 import { normaliseCountry } from "./places";
-import { parseEventTime } from "./datetime";
+import { parseEventWindow } from "./datetime";
 import { safeHttpUrl } from "./urls";
 import { tokenise, matchesAll } from "./search-tokens";
 import { canonicalSchool } from "./schools";
@@ -1498,10 +1498,7 @@ export async function createEvent(input: {
   if (!title) throw new Error("请填写活动名称");
   // A bare datetime-local value has no zone; parse it as the club's wall clock
   // so a UTC server does not shift every event by eight hours.
-  const startsAt = parseEventTime(input.startsAt);
-  if (!startsAt) throw new Error("开始时间格式不对");
-  const endsAt = input.endsAt ? parseEventTime(input.endsAt) : null;
-  if (input.endsAt && !endsAt) throw new Error("结束时间格式不对");
+  const { startsAt, endsAt } = parseEventWindow(input.startsAt, input.endsAt);
 
   return mutate<Event>((db) => {
     const author = db.members.find((m) => m.id === input.authorId);

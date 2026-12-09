@@ -19,21 +19,32 @@ export const CLUB_TZ = "Asia/Shanghai";
 /** The club's offset. Fixed because China has observed no DST since 1991. */
 const CLUB_OFFSET = "+08:00";
 
-const LOCAL_INPUT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/;
+// Accept only the form's local representation or an ISO timestamp with zone.
+// Date.parse alone silently rolls February 31 into March on V8.
+const EVENT_TIME = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(Z|[+-]\d{2}:\d{2})?$/;
 
-/**
- * Parses an event time into a Date.
- *
- * - `2026-12-06T19:30`     → 2026-12-06T19:30+08:00 (club wall clock)
- * - `2026-12-06T19:30:00`  → same
- * - anything with a zone or a Z → parsed as given
- */
 export function parseEventTime(value: string): Date | null {
   const raw = value.trim();
-  if (!raw) return null;
-  const candidate = LOCAL_INPUT.test(raw) ? `${raw}${CLUB_OFFSET}` : raw;
-  const date = new Date(candidate);
+  const parts = EVENT_TIME.exec(raw);
+  if (!parts) return null;
+  const [, year, month, day, hour, minute, second, zone] = parts;
+  const y = Number(year), m = Number(month), d = Number(day);
+  const leap = y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0);
+  const monthDays = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  if (m < 1 || m > 12 || d < 1 || d > monthDays[m - 1] ||
+      Number(hour) > 23 || Number(minute) > 59 || Number(second ?? 0) > 59) return null;
+  const date = new Date(zone ? raw : raw + CLUB_OFFSET);
   return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/** Validate the time range before the event can enter storage. */
+export function parseEventWindow(start: string, end?: string) {
+  const startsAt = parseEventTime(start);
+  if (!startsAt) throw new Error("开始时间格式不对");
+  const endsAt = end ? parseEventTime(end) : null;
+  if (end && !endsAt) throw new Error("结束时间格式不对");
+  if (endsAt && endsAt <= startsAt) throw new Error("结束时间必须晚于开始时间");
+  return { startsAt, endsAt };
 }
 
 /** Converts a Date into the `datetime-local` value shown in the form. */
